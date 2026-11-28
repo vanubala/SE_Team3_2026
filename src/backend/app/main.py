@@ -9,7 +9,12 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings, get_settings
-from app.controllers import assignment_controller, parcel_http_errors, registration_controller
+from app.controllers import (
+    admin_locker_controller,
+    assignment_controller,
+    parcel_http_errors,
+    registration_controller,
+)
 from app.controllers.auth_controller import router as auth_router
 from app.controllers.deposit_controller import DepositController
 from app.controllers.pickup_controller import router as pickup_router
@@ -65,6 +70,7 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
     )
     register_error_handlers(app)
     parcel_http_errors.register_parcel_error_handler(app)
+    admin_locker_controller.register_admin_error_handler(app)
 
     notification_service = NotificationService(pickup_notification_gateway_from_env())
 
@@ -112,6 +118,7 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
     app.include_router(assignment_controller.router)
     app.include_router(auth_router)
     app.include_router(pickup_router)
+    app.include_router(admin_locker_controller.router)
     app.include_router(
         DepositController(
             get_deposit_service,

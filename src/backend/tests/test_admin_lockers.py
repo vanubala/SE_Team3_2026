@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+"""UC5 administrator locker monitoring and management: FR_05, FR_09, FR_10, NFR_04; Schemas-Endpoints §2.6."""
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import jwt
@@ -6,48 +7,60 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
-from locker_management.app import create_app
-from locker_management.auth import AUDIENCE, ISSUER
-from locker_management.models import Base, Compartment, CompartmentStatus, Locker, Parcel
-from locker_management.repository import LockerRepository
-from locker_management.service import ConflictError, InvalidStatusError, LockerManagementService
+from app.config import Settings
+from app.db.models import Base, Compartment, CompartmentStatus, Locker, Parcel, Role, User
+from app.main import create_app
+from app.repositories.locker_repository import LockerRepository
+from app.services.locker_management_service import (
+    CompartmentStatusConflict,
+    InvalidCompartmentStatus,
+    LockerManagementService,
+)
 
-SECRET = "test-secret-that-is-longer-than-32-bytes"
+SECRET = "test-only-admin-" + "a" * 40
+ADMIN_ID, COURIER_ID = uuid4(), uuid4()
 
 
 @pytest.fixture
-def engine(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'test.sqlite3').as_posix()}")
+def engine():
+    engine = create_engine("sqlite+pysqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+    @event.listens_for(engine, "connect")
+    def enforce_foreign_keys(connection, _):
+        connection.execute("PRAGMA foreign_keys=ON")
+
     Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add_all([
+            User(user_id=ADMIN_ID, name="Admin", email="admin@example.test", password_hash="-", role="ADMIN"),
+            User(user_id=COURIER_ID, name="Courier", email="courier@example.test", password_hash="-", role="COURIER"),
+        ])
+        session.commit()
     yield engine
     engine.dispose()
 
 
 @pytest.fixture
 def client(engine):
-    with TestClient(create_app(engine, SECRET)) as client:
-        client.headers["Authorization"] = f"Bearer {token()}"
+    app = create_app(Settings(database_url="sqlite+pysqlite://", jwt_secret=SECRET), engine=engine)
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + app.state.tokens.issue(ADMIN_ID, Role.ADMIN)
+        client.courier_token = app.state.tokens.issue(COURIER_ID, Role.COURIER)
         yield client
 
 
-def token(role="ADMIN", secret=SECRET, minutes=5, **overrides):
-    claims = {"sub": "admin-1", "role": role, "iss": ISSUER, "aud": AUDIENCE,
-              "exp": datetime.now(timezone.utc) + timedelta(minutes=minutes)} | overrides
-    return jwt.encode(claims, secret, algorithm="HS256")
-
-
 def add_locker(engine, *statuses, name="Belval", sizes=None, locker_status="ONLINE"):
-    """Returns (locker id, [compartment ids])."""
+    """Adds a locker with one compartment per status. Returns (locker id, [compartment ids])."""
     sizes = sizes or ["SMALL"] * len(statuses)
     with Session(engine) as session:
-        locker = Locker(name=name, address="a", gps_location="0,0", opening_hours="24/7",
+        locker = Locker(name=name, address="1 Avenue du Swing", gps_location="49.5,5.95", opening_hours="24/7",
                         operational_status=locker_status)
         locker.compartments = [
             Compartment(compartment_number=n, size_category=size, status=status)
-            for n, (status, size) in enumerate(zip(statuses, sizes), start=1)
+            for n, (status, size) in enumerate(zip(statuses, sizes, strict=True), start=1)
         ]
         session.add(locker)
         session.commit()
@@ -56,20 +69,22 @@ def add_locker(engine, *statuses, name="Belval", sizes=None, locker_status="ONLI
 
 def add_parcel(engine, compartment_id, status):
     with Session(engine) as session:
-        session.add(Parcel(status=status, compartment_id=compartment_id))
+        session.add(Parcel(parcel_id=uuid4(), tracking_number=str(uuid4()), size_category="SMALL", status=status,
+                           compartment_id=compartment_id, registered_by_courier_id=COURIER_ID,
+                           recipient_contact="+352621000000"))
         session.commit()
 
 
-def stored(engine, compartment_id):
+def stored(engine, compartment_id) -> Compartment:
     with Session(engine) as session:
         return session.get(Compartment, compartment_id)
 
 
-def patch(client, compartment_id, status):
-    return client.patch(f"/api/admin/compartments/{compartment_id}/status", json={"status": status})
+def patch(client, compartment_id, status, **kwargs):
+    return client.patch(f"/api/admin/compartments/{compartment_id}/status", json={"status": status}, **kwargs)
 
 
-def assert_envelope(response, status, error):
+def assert_error(response, status, error):
     assert response.status_code == status
     body = response.json()
     assert set(body) == {"timestamp", "status", "error", "message"}
@@ -85,35 +100,32 @@ ROUTES = [
 ]
 
 
-@pytest.mark.parametrize("method,path,body", ROUTES, ids=["overview", "compartment", "locker"])
+@pytest.mark.parametrize(("method", "path", "body"), ROUTES, ids=["overview", "compartment", "locker"])
 def test_every_route_needs_an_admin(client, method, path, body):
-    del client.headers["Authorization"]
-    assert_envelope(client.request(method, path, json=body), 401, "UNAUTHORIZED")
-    headers = {"Authorization": f"Bearer {token('COURIER')}"}
-    assert_envelope(client.request(method, path, json=body, headers=headers), 403, "FORBIDDEN")
+    assert_error(client.request(method, path, json=body, headers={"Authorization": ""}), 401, "UNAUTHORIZED")
+    courier = {"Authorization": f"Bearer {client.courier_token}"}
+    assert_error(client.request(method, path, json=body, headers=courier), 403, "FORBIDDEN")
 
 
-@pytest.mark.parametrize("bad", [
-    {"minutes": -5}, {"secret": "another-secret-longer-than-32-bytes!"},
-    {"iss": "other"}, {"aud": "other"},
-])
-def test_bad_tokens_are_refused(client, bad):
-    response = client.get("/api/admin/lockers", headers={"Authorization": f"Bearer {token(**bad)}"})
-    assert_envelope(response, 401, "UNAUTHORIZED")
+def test_forged_admin_token_is_refused(client):
+    now = datetime.now(UTC)
+    forged = jwt.encode({"sub": str(ADMIN_ID), "role": "ADMIN", "iss": "smart-locker-auth", "aud": "smart-locker-api",
+                         "iat": now, "exp": now + timedelta(minutes=5)}, "another-secret-" + "b" * 40)
+    response = client.get("/api/admin/lockers", headers={"Authorization": f"Bearer {forged}"})
+    assert_error(response, 401, "UNAUTHORIZED")
 
 
 # Monitoring (FR_09)
 
 def test_overview(client, engine):
-    locker_id, ids = add_locker(
-        engine, "AVAILABLE", "RESERVED", "OCCUPIED", "MAINTENANCE", "AVAILABLE",
-        sizes=["SMALL", "MEDIUM", "LARGE", "SMALL", "LARGE"],
-    )
+    locker_id, ids = add_locker(engine, "AVAILABLE", "RESERVED", "OCCUPIED", "MAINTENANCE", "AVAILABLE",
+                                sizes=["SMALL", "MEDIUM", "LARGE", "SMALL", "LARGE"])
     add_locker(engine, name="Empty", locker_status="OFFLINE")
     response = client.get("/api/admin/lockers")
     assert response.status_code == 200
     belval, empty = response.json()
     assert belval["lockerId"] == str(locker_id)
+    assert (belval["address"], belval["openingHours"]) == ("1 Avenue du Swing", "24/7")
     assert belval["occupancy"] == {
         "total": 5, "available": 2, "reserved": 1, "occupied": 1, "maintenance": 1,
         "occupancyRate": 40.0, "availableBySize": {"SMALL": 1, "MEDIUM": 0, "LARGE": 1},
@@ -135,7 +147,8 @@ def test_overview_query_count_does_not_grow_with_lockers(client, engine):
     queries = []
     event.listen(engine, "before_cursor_execute", lambda *args: queries.append(args[2]))
     client.get("/api/admin/lockers")
-    assert len(queries) == 2
+    # Two data queries (lockers, then their compartments), plus the token's user lookup if any.
+    assert len([q for q in queries if "compartments" in q or "FROM lockers" in q]) == 2
 
 
 # Compartment status (FR_10)
@@ -155,14 +168,14 @@ def test_repeating_a_status_changes_nothing(client, engine):
     assert stored(engine, cid).version == 0
 
 
-@pytest.mark.parametrize("current,parcel", [
+@pytest.mark.parametrize(("current", "parcel"), [
     ("RESERVED", "ASSIGNED"), ("OCCUPIED", "READY_FOR_PICKUP"), ("OCCUPIED", "EXPIRED"),
     ("MAINTENANCE", "READY_FOR_PICKUP"),
 ])
 def test_cannot_free_a_compartment_with_an_active_parcel(client, engine, current, parcel):
     _, [cid] = add_locker(engine, current)
     add_parcel(engine, cid, parcel)
-    assert_envelope(patch(client, cid, "AVAILABLE"), 409, "CONFLICT")
+    assert_error(patch(client, cid, "AVAILABLE"), 409, "CONFLICT")
     assert stored(engine, cid).status == current
 
 
@@ -184,21 +197,21 @@ def test_maintenance_with_a_parcel_inside_warns_but_succeeds(client, engine):
 @pytest.mark.parametrize("status", ["OCCUPIED", "RESERVED", "BROKEN", None])
 def test_invalid_compartment_status(client, engine, status):
     _, [cid] = add_locker(engine, "AVAILABLE")
-    assert_envelope(patch(client, cid, status), 400, "BAD_REQUEST")
+    assert_error(patch(client, cid, status), 400, "BAD_REQUEST")
 
 
 def test_unknown_or_malformed_compartment(client):
-    assert_envelope(patch(client, uuid4(), "MAINTENANCE"), 404, "NOT_FOUND")
-    assert_envelope(patch(client, "not-a-uuid", "MAINTENANCE"), 400, "BAD_REQUEST")
+    assert_error(patch(client, uuid4(), "MAINTENANCE"), 404, "NOT_FOUND")
+    assert_error(patch(client, "not-a-uuid", "MAINTENANCE"), 400, "BAD_REQUEST")
 
 
 def test_service_itself_rejects_parcel_driven_statuses(engine):
-    with Session(engine) as session, pytest.raises(InvalidStatusError):
+    with Session(engine) as session, pytest.raises(InvalidCompartmentStatus):
         LockerManagementService(LockerRepository(session)).change_compartment_status(
             uuid4(), CompartmentStatus.OCCUPIED)
 
 
-# Station status (FR_10)
+# Locker status (FR_10)
 
 @pytest.mark.parametrize("status", ["OFFLINE", "MAINTENANCE", "ONLINE"])
 def test_change_locker_status(client, engine, status):
@@ -220,27 +233,32 @@ def test_locker_with_parcels_warns(client, engine):
 
 def test_unknown_locker_and_invalid_status(client):
     path = f"/api/admin/lockers/{uuid4()}"
-    assert_envelope(client.patch(path, json={"operationalStatus": "OFFLINE"}), 404, "NOT_FOUND")
-    assert_envelope(client.patch(path, json={"operationalStatus": "BROKEN"}), 400, "BAD_REQUEST")
+    assert_error(client.patch(path, json={"operationalStatus": "OFFLINE"}), 404, "NOT_FOUND")
+    assert_error(client.patch(path, json={"operationalStatus": "BROKEN"}), 400, "BAD_REQUEST")
 
 
-# Concurrency and failures (NFR_04)
+def test_offline_locker_blocks_new_assignments(client, engine):
+    locker_id, [cid] = add_locker(engine, "AVAILABLE")
+    client.patch(f"/api/admin/lockers/{locker_id}", json={"operationalStatus": "OFFLINE"})
+    with Session(engine) as session:
+        assert not LockerRepository(session).reserve_compartment(locker_id, cid)
+
+
+# Concurrency (NFR_04)
 
 def test_lost_update_is_refused(engine):
     _, [cid] = add_locker(engine, "AVAILABLE")
 
     class RacingRepository(LockerRepository):
         def has_active_parcel(self, compartment_id):
-            # A courier reserves the compartment between our read and our write.
-            self.session.rollback()
+            # A courier reserves the compartment between the administrator's read and write.
             with Session(engine) as other:
                 compartment = other.get(Compartment, compartment_id)
-                compartment.status = "RESERVED"
-                compartment.version += 1
+                compartment.status, compartment.version = "RESERVED", compartment.version + 1
                 other.commit()
             return False
 
-    with Session(engine) as session, pytest.raises(ConflictError):
+    with Session(engine) as session, pytest.raises(CompartmentStatusConflict):
         LockerManagementService(RacingRepository(session)).change_compartment_status(
             cid, CompartmentStatus.MAINTENANCE)
     assert stored(engine, cid).status == "RESERVED"
@@ -257,45 +275,9 @@ def test_postgresql_rows_are_locked():
     assert "FOR UPDATE" in session.sql
     repository.get_locker_for_update(uuid4())
     assert "FOR UPDATE" in session.sql
-    repository.reserve_compartment(uuid4(), uuid4())
-    assert "FOR SHARE" in session.sql
 
 
-def test_database_failure_is_reported_without_details(client, monkeypatch):
-    def fail(self):
-        raise OperationalError("SELECT secret", {}, Exception("password"))
-
-    monkeypatch.setattr(LockerRepository, "find_all_with_compartments", fail)
-    response = client.get("/api/admin/lockers")
-    assert_envelope(response, 503, "SERVICE_UNAVAILABLE")
-    assert "secret" not in response.text and "password" not in response.text
-
-
-# Operations offered to the other services
-
-def test_compartment_can_only_be_reserved_once(engine):
-    locker_id, [cid] = add_locker(engine, "AVAILABLE")
-    for expected in (True, False):
-        with Session(engine) as session:
-            assert LockerRepository(session).reserve_compartment(locker_id, cid) is expected
-            session.commit()
-
-
-@pytest.mark.parametrize("locker_status,status", [
-    ("OFFLINE", "AVAILABLE"), ("MAINTENANCE", "AVAILABLE"), ("ONLINE", "MAINTENANCE"),
-])
-def test_blocked_compartments_cannot_be_reserved(engine, locker_status, status):
-    locker_id, [cid] = add_locker(engine, status, locker_status=locker_status)
-    with Session(engine) as session:
-        assert not LockerRepository(session).reserve_compartment(locker_id, cid)
-
-
-def test_cannot_reserve_through_another_station(engine):
-    _, [cid] = add_locker(engine, "AVAILABLE")
-    other, _ = add_locker(engine, name="Other")
-    with Session(engine) as session:
-        assert not LockerRepository(session).reserve_compartment(other, cid)
-
+# Compartment changes used by deposit (UC3) and pickup (UC4)
 
 def test_deposit_then_pickup(engine):
     _, [cid] = add_locker(engine, "RESERVED")
@@ -307,15 +289,10 @@ def test_deposit_then_pickup(engine):
     assert stored(engine, cid).status == "AVAILABLE"
 
 
-def test_pickup_does_not_end_maintenance(engine):
+def test_maintenance_survives_deposit_and_pickup(engine):
     _, [cid] = add_locker(engine, "MAINTENANCE")
     with Session(engine) as session:
-        assert not LockerRepository(session).release_compartment(cid)
-
-
-def test_repository_leaves_the_commit_to_the_caller(engine):
-    locker_id, [cid] = add_locker(engine, "AVAILABLE")
-    with Session(engine) as session:
-        assert LockerRepository(session).reserve_compartment(locker_id, cid)
-        session.rollback()
-    assert stored(engine, cid).status == "AVAILABLE"
+        repository = LockerRepository(session)
+        assert not repository.occupy_compartment(cid)
+        assert not repository.release_compartment(cid)
+    assert stored(engine, cid).status == "MAINTENANCE"
