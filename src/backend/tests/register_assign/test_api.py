@@ -8,7 +8,7 @@ from pydantic.alias_generators import to_snake
 from sqlalchemy.exc import OperationalError
 
 from app.main import create_app
-from register_assign.support import NAMESPACE, auth, uid
+from register_assign.support import NAMESPACE, add_locker, auth, uid
 
 BELVAL = str(uid("loc-belval-01"))
 PARCEL = {
@@ -112,10 +112,30 @@ def test_lists_registered_parcels_with_the_agreed_fields(client, belval):
 
     assert response.status_code == 200
     assert len(response.json()) == 1
-    assert set(response.json()[0]) == {
-        "parcelId", "trackingNumber", "sizeCategory", "status", "preferredLockerId", "expectedDelivery"
+    listed = response.json()[0]
+    assert set(listed) == {
+        "parcelId", "trackingNumber", "sizeCategory", "status", "preferredLockerId", "lockerId", "lockerName",
+        "compartmentId", "compartmentNumber", "expectedDelivery",
     }
-    assert response.json()[0]["expectedDelivery"] == "2099-11-20T14:00:00Z"
+    assert listed["expectedDelivery"] == "2099-11-20T14:00:00Z"
+    # Not assigned yet: the locker shown is the preferred one, and there is no compartment.
+    assert (listed["lockerId"], listed["lockerName"]) == (BELVAL, "Belval Plaza Station")
+    assert (listed["compartmentId"], listed["compartmentNumber"]) == (None, None)
+
+
+def test_an_assigned_parcel_is_listed_with_its_compartment_and_locker(client, belval, session):
+    add_locker(session, locker="loc-esch-02", name="Esch Station",
+               compartments=[("comp-esch", 7, "MEDIUM", "AVAILABLE")])
+    parcel = register(client)  # the preferred locker is Belval
+    choice = {"lockerId": str(uid("loc-esch-02")), "compartmentId": str(uid("comp-esch"))}
+    assert client.post(f"/api/parcels/{parcel['parcelId']}/assign", json=choice, headers=auth()).status_code == 200
+
+    listed = client.get("/api/parcels", headers=auth()).json()[0]
+
+    assert listed["status"] == "ASSIGNED"
+    assert (listed["compartmentId"], listed["compartmentNumber"]) == (choice["compartmentId"], 7)
+    assert (listed["lockerId"], listed["lockerName"]) == (choice["lockerId"], "Esch Station")
+    assert listed["preferredLockerId"] == BELVAL  # the preferred locker is not replaced by the assigned one
 
 
 def test_available_compartments_with_recommendation(client, belval):
@@ -125,11 +145,36 @@ def test_available_compartments_with_recommendation(client, belval):
     assert response.json() == {
         "lockerId": BELVAL,
         "recommendedCompartmentId": str(uid("comp-04")),
+        # All compartments of the locker, ordered by number; the UI greys out the ones that cannot be chosen.
         "availableCompartments": [
-            {"compartmentId": str(uid("comp-04")), "compartmentNumber": 4, "sizeCategory": "MEDIUM"},
-            {"compartmentId": str(uid("comp-09")), "compartmentNumber": 9, "sizeCategory": "LARGE"},
+            {"compartmentId": str(uid(name)), "compartmentNumber": number, "sizeCategory": size, "status": status}
+            for name, number, size, status in [
+                ("comp-01", 1, "SMALL", "AVAILABLE"), ("comp-02", 2, "SMALL", "AVAILABLE"),
+                ("comp-03", 3, "MEDIUM", "RESERVED"), ("comp-04", 4, "MEDIUM", "AVAILABLE"),
+                ("comp-09", 9, "LARGE", "AVAILABLE"),
+            ]
         ],
     }
+
+
+def test_locker_details(client, belval):
+    response = client.get(f"/api/lockers/{BELVAL}", headers=auth())
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "lockerId": BELVAL,
+        "name": "Belval Plaza Station",
+        "address": "1 Avenue du Swing, Belval",
+        "openingHours": "24/7",
+        "operationalStatus": "ONLINE",
+    }
+
+
+def test_unknown_locker_answers_404(client, belval):
+    response = client.get(f"/api/lockers/{uid('loc-nowhere')}", headers=auth())
+
+    assert response.status_code == 404
+    assert set(response.json()) == ERROR_BODY
 
 
 def test_assign_answers_200_then_409_for_the_same_compartment(client, belval):

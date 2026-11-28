@@ -1,7 +1,7 @@
 """Compartment assignment (UC2, FR_04, NFR_04)."""
 from uuid import UUID
 
-from app.db.models import Compartment, LockerStatus, Parcel, ParcelStatus, SizeCategory, CompartmentStatus
+from app.db.models import Compartment, CompartmentStatus, Locker, LockerStatus, Parcel, ParcelStatus, SizeCategory
 from app.repositories.unit_of_work import UnitOfWork
 from app.services.parcel_errors import (
     CompartmentNotFound,
@@ -31,8 +31,9 @@ class AssignmentService:
     def get_available_and_recommended_compartments(
         self, locker_id: UUID, parcel_size: str
     ) -> tuple[Compartment, list[Compartment]]:
-        """Returns the recommended compartment and all compartments of the locker (all sizes and statuses)
-        so the UI can display the full cabinet while recommending the smallest fitting AVAILABLE door."""
+        """Returns the recommended compartment (the smallest AVAILABLE one that fits) and all compartments
+        of the locker, ordered by number, so the UI can show the full cabinet. The locker must be ONLINE.
+        Raises InvalidParcelData, LockerNotFound, LockerUnavailable or NoCompartmentAvailable."""
         size = parse_size(parcel_size)
         self._check_locker_in_service(locker_id)
         all_compartments = self.uow.lockers.find_all_compartments(locker_id)
@@ -46,6 +47,13 @@ class AssignmentService:
             raise NoCompartmentAvailable("No suitable compartment available at this locker")
         ordered_fitting = select_smallest_fitting_compartment(fitting_available)
         return ordered_fitting[0], all_compartments
+
+    def get_locker(self, locker_id: UUID) -> Locker:
+        """Returns the locker. Raises LockerNotFound."""
+        locker = self.uow.lockers.find_locker(locker_id)
+        if locker is None:
+            raise LockerNotFound("Locker not found")
+        return locker
 
     def assign_compartment(
         self, courier_id: UUID, parcel_id: UUID, locker_id: UUID, compartment_id: UUID
@@ -81,8 +89,5 @@ class AssignmentService:
         return parcel, compartment
 
     def _check_locker_in_service(self, locker_id: UUID) -> None:
-        locker = self.uow.lockers.find_locker(locker_id)
-        if locker is None:
-            raise LockerNotFound("Locker not found")
-        if locker.operational_status != LockerStatus.ONLINE:
+        if self.get_locker(locker_id).operational_status != LockerStatus.ONLINE:
             raise LockerUnavailable("Locker is not in service")

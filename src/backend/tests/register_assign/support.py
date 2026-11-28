@@ -23,11 +23,12 @@ def uid(name: str) -> uuid.UUID:
     return uuid.uuid5(uuid.NAMESPACE_URL, name)
 
 
-def add_locker(session: Session, locker="loc-belval-01", status="ONLINE", compartments=()) -> None:
+def add_locker(session: Session, locker="loc-belval-01", status="ONLINE", compartments=(),
+               name="Belval Plaza Station") -> None:
     """Adds a locker with compartments given as (name, number, size, status). IDs are uid(name)."""
     session.add(Locker(
         locker_id=uid(locker),
-        name="Belval Plaza Station",
+        name=name,
         address="1 Avenue du Swing, Belval",
         gps_location="49.5,5.95",
         opening_hours="24/7",

@@ -40,10 +40,12 @@ def test_update_assignment_only_moves_a_registered_parcel(uow, belval, session):
     assert uow.parcels.find_by_id(uid("p-1")).compartment_id == uid("comp-04")
 
 
-def test_find_available_compartments_keeps_only_available_ones_of_the_sizes_asked(uow, belval):
-    found = uow.lockers.find_available_compartments(belval, ["MEDIUM", "LARGE"])
+def test_find_all_compartments_returns_the_compartments_of_the_locker_ordered_by_number(uow, belval, session):
+    add_locker(session, locker="loc-other", compartments=[("comp-other", 1, "SMALL", "AVAILABLE")])
 
-    assert {c.compartment_id for c in found} == {uid("comp-04"), uid("comp-09")}
+    found = uow.lockers.find_all_compartments(belval)
+
+    assert [c.compartment_id for c in found] == [uid(f"comp-0{n}") for n in (1, 2, 3, 4, 9)]
 
 
 def test_find_by_courier_filters_by_courier_and_status(uow, session):
