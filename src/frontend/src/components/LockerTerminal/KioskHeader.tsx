@@ -1,24 +1,47 @@
 import { useState } from "react";
 import {
   Box,
+  MenuItem,
+  Select,
   Stack,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
+  type SelectChangeEvent,
   type SxProps,
   type Theme,
 } from "@mui/material";
+import type { TerminalStation } from "../../api/terminalApi";
 
 export type KioskLanguage = "FR" | "EN" | "DE" | "LU";
 
 interface KioskHeaderProps {
   stationName: string;
+  stations?: TerminalStation[];
+  selectedLockerId?: string;
+  onSelectLocker?: (lockerId: string) => void;
 }
 
 const LANGUAGES: KioskLanguage[] = ["FR", "EN", "DE", "LU"];
 
-export function KioskHeader({ stationName }: KioskHeaderProps) {
+export function KioskHeader({
+  stationName,
+  stations = [],
+  selectedLockerId = "",
+  onSelectLocker,
+}: KioskHeaderProps) {
   const [lang, setLang] = useState<KioskLanguage>("EN");
+
+  const canSwitchStation =
+    stations.length > 1 && typeof onSelectLocker === "function";
+
+  const activeStationId = stations.some((s) => s.lockerId === selectedLockerId)
+    ? selectedLockerId
+    : stations[0]?.lockerId ?? "";
+
+  const handleStationChange = (event: SelectChangeEvent<string>) => {
+    onSelectLocker?.(event.target.value);
+  };
 
   return (
     <Box sx={styles.headerBar}>
@@ -26,9 +49,28 @@ export function KioskHeader({ stationName }: KioskHeaderProps) {
         <Typography variant="overline" sx={styles.brandLabel}>
           SMART LOCKER TERMINAL
         </Typography>
-        <Typography variant="subtitle1" sx={styles.stationName}>
-          {stationName}
-        </Typography>
+
+        {canSwitchStation ? (
+          <Select
+            size="small"
+            variant="standard"
+            disableUnderline
+            value={activeStationId}
+            onChange={handleStationChange}
+            aria-label="Locker station selector"
+            sx={styles.stationSelect}
+          >
+            {stations.map((station) => (
+              <MenuItem key={station.lockerId} value={station.lockerId}>
+                {station.name}
+              </MenuItem>
+            ))}
+          </Select>
+        ) : (
+          <Typography variant="subtitle1" sx={styles.stationName}>
+            {stationName}
+          </Typography>
+        )}
       </Box>
 
       <Stack direction="row" spacing={1.5} sx={styles.rightControls}>
@@ -61,6 +103,8 @@ const styles: Record<string, SxProps<Theme>> = {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 1.5,
     borderBottom: "1px solid",
     borderColor: "divider",
   },
@@ -74,6 +118,15 @@ const styles: Record<string, SxProps<Theme>> = {
   stationName: {
     fontWeight: 700,
     color: "text.primary",
+  },
+  stationSelect: {
+    fontWeight: 700,
+    fontSize: "1rem",
+    color: "text.primary",
+    "& .MuiSelect-select": {
+      py: 0.25,
+      pr: 3,
+    },
   },
   rightControls: {
     alignItems: "center",

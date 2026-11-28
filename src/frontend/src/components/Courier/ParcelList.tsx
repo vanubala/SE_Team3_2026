@@ -20,6 +20,7 @@ import { StatusBadge } from "../StatusBadge";
 
 interface ParcelListTableProps {
   parcels: Parcel[];
+  stationNames: Record<string, string>;
   statusFilter: string;
   loading: boolean;
   onFilterChange: (status: string) => void;
@@ -35,11 +36,6 @@ const FILTERS = [
   { value: "COLLECTED", label: "Collected" },
 ];
 
-const STATION_NAMES: Record<string, string> = {
-  "a3f29f83-9012-52e1-91bf-d7ee39675c03": "Demo Belval Station",
-  "cb082482-832d-5cf7-93cd-b67d41673665": "Demo Kirchberg Station",
-};
-
 function formatDeliveryDate(iso?: string): string {
   if (!iso) return "—";
   const date = new Date(iso);
@@ -54,6 +50,7 @@ function formatDeliveryDate(iso?: string): string {
 
 export function ParcelListTable({
   parcels,
+  stationNames,
   statusFilter,
   loading,
   onFilterChange,
@@ -117,20 +114,20 @@ export function ParcelListTable({
               </TableRow>
             ) : (
               parcels.map((parcel) => {
+                const resolvedLocation =
+                  parcel.lockerName ||
+                  (parcel.preferredLockerId &&
+                    stationNames[parcel.preferredLockerId]) ||
+                  "Unassigned Station";
+
                 return (
                   <TableRow key={parcel.parcelId} hover>
                     <TableCell sx={styles.monoCell}>
                       {parcel.parcelId}
                     </TableCell>
                     <TableCell sx={styles.locationCell}>
-                      <Typography
-                        variant="body2"
-                        sx={{ fontWeight: 700, color: "text.primary" }}
-                      >
-                        {parcel.lockerName ||
-                          (parcel.preferredLockerId &&
-                            STATION_NAMES[parcel.preferredLockerId]) ||
-                          "Unassigned Station"}
+                      <Typography variant="body2" sx={styles.locationName}>
+                        {resolvedLocation}
                       </Typography>
                     </TableCell>
                     <TableCell>
@@ -243,6 +240,10 @@ const styles: Record<string, SxProps<Theme>> = {
   },
   locationCell: {
     fontWeight: 600,
+    color: "text.primary",
+  },
+  locationName: {
+    fontWeight: 700,
     color: "text.primary",
   },
   dateCell: {

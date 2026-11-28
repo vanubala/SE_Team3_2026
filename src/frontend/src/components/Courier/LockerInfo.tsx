@@ -23,16 +23,6 @@ interface LockerInfoDialogProps {
   onClose: () => void;
 }
 
-const FALLBACK_STATIONS: Record<string, LockerDetails> = {
-  "84a16ee9-4133-4b14-b5ee-8d9e2256d6aa": {
-    lockerId: "84a16ee9-4133-4b14-b5ee-8d9e2256d6aa",
-    name: "Maison du Savoir - Campus Belval",
-    address: "2 Avenue de l'Université, 4361 Esch-sur-Alzette",
-    openingHours: "08:00 – 22:00",
-    operationalStatus: "ONLINE",
-  },
-};
-
 export function LockerInfoDialog({ parcel, onClose }: LockerInfoDialogProps) {
   const [locker, setLocker] = useState<LockerDetails | null>(null);
   const [loading, setLoading] = useState(false);
@@ -55,14 +45,6 @@ export function LockerInfoDialog({ parcel, onClose }: LockerInfoDialogProps) {
       })
       .catch(() => {
         if (cancelled) return;
-        const fallback = FALLBACK_STATIONS[parcel.preferredLockerId!] ?? {
-          lockerId: parcel.preferredLockerId!,
-          name: "Assigned Locker Station",
-          address: "7 Avenue du Rock’n’Roll, 4361 Esch-sur-Alzette",
-          openingHours: "06:00 – 23:00",
-          operationalStatus: "ONLINE",
-        };
-        setLocker(fallback);
         setOfflineNote(true);
       })
       .finally(() => {

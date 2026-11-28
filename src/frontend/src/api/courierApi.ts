@@ -5,7 +5,7 @@ export interface RegisterParcelInput {
   trackingNumber: string;
   sizeCategory: SizeCategory;
   recipientContact: string;
-  expectedDelivery: string;
+  expectedDelivery: string; // ISO string
   preferredLockerId?: string;
   notes?: string;
 }
@@ -72,6 +72,11 @@ function mapParcel(dto: ApiParcelDto, fallback?: Partial<Parcel>): Parcel {
 }
 
 export const courierApi = {
+  // Fetch all locker stations from PostgreSQL
+  listLockers: async (): Promise<LockerDetails[]> => {
+    return apiRequest<LockerDetails[]>("/lockers");
+  },
+
   // UC1: List courier's parcels
   listParcels: async (status?: string): Promise<Parcel[]> => {
     const query =
@@ -80,7 +85,7 @@ export const courierApi = {
     return list.map((item) => mapParcel(item));
   },
 
-  // UC1: Register a new parcel (RegisterParcelIn expects camelCase)
+  // UC1: Register a new parcel
   registerParcel: async (input: RegisterParcelInput): Promise<Parcel> => {
     const trimmedTracking = input.trackingNumber.trim();
     const trimmedContact = input.recipientContact.trim();
@@ -109,7 +114,7 @@ export const courierApi = {
     });
   },
 
-  // UC2: Fetch available compartments + smallest-fit recommendation
+  // UC2: Fetch all compartments + smallest-fit recommendation
   getAvailableCompartments: async (
     lockerId: string,
     size: SizeCategory
@@ -132,7 +137,7 @@ export const courierApi = {
     };
   },
 
-  // UC2: Assign compartment to a REGISTERED parcel (AssignIn expects camelCase)
+  // UC2: Assign compartment to a REGISTERED parcel
   assignCompartment: async (
     parcelId: string,
     lockerId: string,
@@ -151,25 +156,8 @@ export const courierApi = {
   },
 
   getLockerDetails: async (lockerId: string): Promise<LockerDetails> => {
-    const raw = await apiRequest<{
-      lockerId?: string;
-      locker_id?: string;
-      name: string;
-      address?: string;
-      openingHours?: string;
-      opening_hours?: string;
-      operationalStatus?: LockerDetails["operationalStatus"];
-      operational_status?: LockerDetails["operationalStatus"];
-    }>(`/lockers/${encodeURIComponent(lockerId)}`);
-
-    return {
-      lockerId: (raw.lockerId ?? raw.locker_id ?? lockerId) as string,
-      name: raw.name,
-      address: raw.address ?? "Address unavailable",
-      openingHours: raw.openingHours ?? raw.opening_hours ?? "24/7",
-      operationalStatus: (raw.operationalStatus ??
-        raw.operational_status ??
-        "ONLINE") as LockerDetails["operationalStatus"],
-    };
+    return apiRequest<LockerDetails>(
+      `/lockers/${encodeURIComponent(lockerId)}`
+    );
   },
 };

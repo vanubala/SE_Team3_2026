@@ -1,3 +1,4 @@
+import { env } from "../config/env";
 import {
   TerminalApiError,
   type DepositConfirmResponse,
@@ -6,29 +7,24 @@ import {
   type PickupVerifyResponse,
 } from "../types/terminal";
 
-const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000/api";
-// Credential of this physical terminal, bound to its locker station
-// (backend: python -m app.security.terminal_auth <locker_id>).
-const TERMINAL_TOKEN = import.meta.env.VITE_TERMINAL_TOKEN as string | undefined;
+export interface TerminalStation {
+  lockerId: string;
+  name: string;
+  address: string;
+  openingHours: string;
+  operationalStatus: "ONLINE" | "OFFLINE" | "MAINTENANCE";
+}
 
-async function postJson<T>(
-  path: string,
-  body: Record<string, unknown>
-): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(`${BASE_URL}${path}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(TERMINAL_TOKEN ? { Authorization: `Bearer ${TERMINAL_TOKEN}` } : {}),
-      },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new TerminalApiError("Unable to reach locker server.", "NETWORK");
-  }
+function buildHeaders(): HeadersInit {
+  return {
+    "Content-Type": "application/json",
+    ...(env.terminalToken
+      ? { Authorization: `Bearer ${env.terminalToken}` }
+      : {}),
+  };
+}
 
+async function handleResponse<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
@@ -55,7 +51,40 @@ async function postJson<T>(
   return data as T;
 }
 
+async function getJson<T>(path: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${env.apiUrl}${path}`, {
+      method: "GET",
+      headers: buildHeaders(),
+    });
+  } catch {
+    throw new TerminalApiError("Unable to reach locker server.", "NETWORK");
+  }
+  return handleResponse<T>(res);
+}
+
+async function postJson<T>(
+  path: string,
+  body: Record<string, unknown>
+): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${env.apiUrl}${path}`, {
+      method: "POST",
+      headers: buildHeaders(),
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new TerminalApiError("Unable to reach locker server.", "NETWORK");
+  }
+  return handleResponse<T>(res);
+}
+
 export const terminalApi = {
+  // Fetch all stations for the terminal selector
+  listLockers: () => getJson<TerminalStation[]>("/lockers"),
+
   // UC3: Courier Drop-Off
   unlockForDeposit: (lockerId: string, parcelId: string) =>
     postJson<DepositUnlockResponse>("/terminal/deposit/unlock", {

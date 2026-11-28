@@ -14,6 +14,10 @@ class LockerRepository:
     def find_locker(self, locker_id: UUID) -> Locker | None:
         # populate_existing: read the row again, so a status change committed in the meantime is seen.
         return self.session.get(Locker, locker_id, populate_existing=True)
+    
+    def find_all_lockers(self) -> list[Locker]:
+        query = select(Locker).order_by(Locker.name, Locker.locker_id)
+        return list(self.session.scalars(query))
 
     def find_compartment(self, compartment_id: UUID) -> Compartment | None:
         return self.session.get(Compartment, compartment_id)

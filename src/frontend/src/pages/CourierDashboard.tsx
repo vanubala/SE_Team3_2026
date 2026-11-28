@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -8,7 +8,11 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import { courierApi, type RegisterParcelInput } from "../api/courierApi";
+import {
+  courierApi,
+  type LockerDetails,
+  type RegisterParcelInput,
+} from "../api/courierApi";
 import { AssignCompartmentDialog } from "../components/Courier/AssignCompartment";
 import { CourierStatsRow } from "../components/Courier/CourierStats";
 import { LockerInfoDialog } from "../components/Courier/LockerInfo";
@@ -21,6 +25,7 @@ export function CourierDashboard() {
   const { user } = useAuth();
 
   const [parcels, setParcels] = useState<Parcel[]>([]);
+  const [stations, setStations] = useState<LockerDetails[]>([]);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{
@@ -39,16 +44,20 @@ export function CourierDashboard() {
     null
   );
 
-  const loadParcels = useCallback(async () => {
+  const loadDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await courierApi.listParcels();
-      setParcels(list);
+      const [parcelList, lockerList] = await Promise.all([
+        courierApi.listParcels(),
+        courierApi.listLockers(),
+      ]);
+      setParcels(parcelList);
+      setStations(lockerList);
     } catch (err) {
       const msg =
         err instanceof ApiError
           ? err.message
-          : "Failed to load courier parcels.";
+          : "Failed to load courier dashboard data.";
       setFeedback({ severity: "error", message: msg });
     } finally {
       setLoading(false);
@@ -56,8 +65,13 @@ export function CourierDashboard() {
   }, []);
 
   useEffect(() => {
-    loadParcels();
-  }, [loadParcels]);
+    loadDashboardData();
+  }, [loadDashboardData]);
+
+  const stationNames = useMemo(
+    () => Object.fromEntries(stations.map((s) => [s.lockerId, s.name])),
+    [stations]
+  );
 
   const handleRegisterParcel = async (input: RegisterParcelInput) => {
     setRegisterSubmitting(true);
@@ -69,7 +83,7 @@ export function CourierDashboard() {
         severity: "success",
         message: `Parcel ${created.trackingNumber} registered (Terminal ID: ${created.parcelId}).`,
       });
-      await loadParcels();
+      await loadDashboardData();
     } catch (err) {
       setRegisterError(
         err instanceof ApiError ? err.message : "Unable to register parcel."
@@ -88,7 +102,7 @@ export function CourierDashboard() {
       severity: "success",
       message: `Parcel ${parcelId} assigned to Compartment #${compartmentNumber}. Ready for terminal drop-off.`,
     });
-    await loadParcels();
+    await loadDashboardData();
   };
 
   const filteredParcels =
@@ -132,6 +146,7 @@ export function CourierDashboard() {
 
       <ParcelListTable
         parcels={filteredParcels}
+        stationNames={stationNames}
         statusFilter={statusFilter}
         loading={loading}
         onFilterChange={setStatusFilter}
@@ -143,12 +158,14 @@ export function CourierDashboard() {
         open={registerOpen}
         submitting={registerSubmitting}
         error={registerError}
+        stations={stations}
         onClose={() => setRegisterOpen(false)}
         onSubmit={handleRegisterParcel}
       />
 
       <AssignCompartmentDialog
         parcel={parcelToAssign}
+        stations={stations}
         onClose={() => setParcelToAssign(null)}
         onAssigned={handleCompartmentAssigned}
       />

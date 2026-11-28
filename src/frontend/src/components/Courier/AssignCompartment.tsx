@@ -16,26 +16,16 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import { courierApi } from "../../api/courierApi";
+import { courierApi, type LockerDetails } from "../../api/courierApi";
 import { ApiError, type Compartment, type Parcel } from "../../types/domain";
 import { LockerBankGrid } from "../LockerGrid";
 
 interface AssignCompartmentDialogProps {
   parcel: Parcel | null;
+  stations?: LockerDetails[];
   onClose: () => void;
   onAssigned: (parcelId: string, compartmentNumber: number) => void;
 }
-
-const STATIONS = [
-  {
-    id: "a3f29f83-9012-52e1-91bf-d7ee39675c03",
-    name: "Campus Belval — Luxembourg",
-  },
-  {
-    id: "cb082482-832d-5cf7-93cd-b67d41673665",
-    name: "Campus Kirchberg — Luxembourg",
-  },
-];
 
 const SIZE_RANK: Record<Parcel["sizeCategory"], number> = {
   SMALL: 0,
@@ -45,10 +35,12 @@ const SIZE_RANK: Record<Parcel["sizeCategory"], number> = {
 
 export function AssignCompartmentDialog({
   parcel,
+  stations: externalStations,
   onClose,
   onAssigned,
 }: AssignCompartmentDialogProps) {
-  const [lockerId, setLockerId] = useState(STATIONS[0].id);
+  const [fetchedStations, setFetchedStations] = useState<LockerDetails[]>([]);
+  const [lockerId, setLockerId] = useState("");
   const [compartments, setCompartments] = useState<Compartment[]>([]);
   const [recommendedId, setRecommendedId] = useState<string | null>(null);
   const [selectedCompId, setSelectedCompId] = useState<string>("");
@@ -56,13 +48,43 @@ export function AssignCompartmentDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!parcel) return;
-    setLockerId(parcel.preferredLockerId || STATIONS[0].id);
-  }, [parcel]);
+  const stations = externalStations ?? fetchedStations;
 
   useEffect(() => {
-    if (!parcel || !lockerId) return;
+    if (!parcel || externalStations) return;
+    let cancelled = false;
+    courierApi
+      .listLockers()
+      .then((list) => {
+        if (!cancelled) setFetchedStations(list);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : "Unable to load locker stations."
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [parcel, externalStations]);
+
+  useEffect(() => {
+    if (!parcel || stations.length === 0) return;
+    const preferred = parcel.preferredLockerId;
+    const valid = preferred && stations.some((s) => s.lockerId === preferred);
+    setLockerId(valid ? preferred : stations[0].lockerId);
+  }, [parcel, stations]);
+
+  const activeLockerId = stations.some((s) => s.lockerId === lockerId)
+    ? lockerId
+    : (stations[0]?.lockerId ?? "");
+
+  useEffect(() => {
+    if (!parcel || !activeLockerId) return;
 
     let cancelled = false;
     setLoadingOptions(true);
@@ -71,7 +93,7 @@ export function AssignCompartmentDialog({
     setSelectedCompId("");
 
     courierApi
-      .getAvailableCompartments(lockerId, parcel.sizeCategory)
+      .getAvailableCompartments(activeLockerId, parcel.sizeCategory)
       .then((res) => {
         if (cancelled) return;
         setCompartments(res.availableCompartments);
@@ -93,19 +115,30 @@ export function AssignCompartmentDialog({
     return () => {
       cancelled = true;
     };
-  }, [parcel, lockerId]);
+  }, [parcel, activeLockerId]);
+
+  const handleClose = () => {
+    if (submitting) return;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    onClose();
+  };
 
   const handleConfirm = async () => {
-    if (!parcel || !selectedCompId || submitting) return;
+    if (!parcel || !activeLockerId || !selectedCompId || submitting) return;
     setSubmitting(true);
     setError(null);
 
     try {
       const res = await courierApi.assignCompartment(
         parcel.parcelId,
-        lockerId,
+        activeLockerId,
         selectedCompId
       );
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
       onAssigned(res.parcelId, res.compartmentNumber);
     } catch (err) {
       setError(
@@ -119,7 +152,7 @@ export function AssignCompartmentDialog({
   return (
     <Dialog
       open={parcel !== null}
-      onClose={submitting ? undefined : onClose}
+      onClose={handleClose}
       maxWidth="md"
       fullWidth
       slotProps={{ transition: { unmountOnExit: true } }}
@@ -135,22 +168,24 @@ export function AssignCompartmentDialog({
             label={`Parcel Size: ${parcel?.sizeCategory}`}
             sx={styles.metaChip}
           />
-          <Typography variant="caption" sx={styles.metaText}>
-            Recipient: {parcel?.recipientContact}
-          </Typography>
+          {parcel?.recipientContact && (
+            <Typography variant="caption" sx={styles.metaText}>
+              Recipient: {parcel.recipientContact}
+            </Typography>
+          )}
         </Stack>
 
         <TextField
           select
           fullWidth
           label="Target Locker Station"
-          value={lockerId}
-          disabled={loadingOptions || submitting}
+          value={activeLockerId}
+          disabled={loadingOptions || submitting || stations.length === 0}
           onChange={(e) => setLockerId(e.target.value)}
           sx={styles.stationSelect}
         >
-          {STATIONS.map((st) => (
-            <MenuItem key={st.id} value={st.id}>
+          {stations.map((st) => (
+            <MenuItem key={st.lockerId} value={st.lockerId}>
               {st.name}
             </MenuItem>
           ))}
@@ -194,7 +229,7 @@ export function AssignCompartmentDialog({
       <DialogActions sx={styles.dialogActions}>
         <Button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           disabled={submitting}
           sx={styles.cancelBtn}
         >

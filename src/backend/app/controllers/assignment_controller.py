@@ -25,6 +25,11 @@ def get_locker_details(locker_id: UUID, service: Assignment) -> LockerOut:
     #     raise LockerNotFound("Locker not found")
     return LockerOut.model_validate(locker)
 
+@router.get("/lockers", responses=error_responses(401, 403))
+def list_lockers(service: Assignment) -> list[LockerOut]:
+    lockers = service.uow.lockers.find_all_lockers()
+    return [LockerOut.model_validate(locker) for locker in lockers]
+
 @router.post("/parcels/{parcel_id}/assign", responses=error_responses(400, 401, 403, 404, 409))
 def assign_compartment(parcel_id: UUID, body: AssignIn, courier_id: Courier, service: Assignment) -> AssignmentOut:
     parcel, compartment = service.assign_compartment(courier_id, parcel_id, body.locker_id, body.compartment_id)

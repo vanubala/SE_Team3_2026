@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from "react";
+import { useEffect, useState } from "react";
 import {
   Alert,
   Box,
@@ -7,6 +7,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Divider,
   Grid,
   MenuItem,
   Stack,
@@ -15,52 +16,106 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import type { RegisterParcelInput } from "../../api/courierApi";
+import {
+  courierApi,
+  type LockerDetails,
+  type RegisterParcelInput,
+} from "../../api/courierApi";
 import type { SizeCategory } from "../../types/domain";
 
 interface RegisterParcelDialogProps {
   open: boolean;
   submitting: boolean;
   error: string | null;
+  stations?: LockerDetails[];
   onClose: () => void;
   onSubmit: (payload: RegisterParcelInput) => Promise<void>;
 }
 
-const KNOWN_LOCKERS = [
-  { id: "", label: "No preferred station (choose during assignment)" },
-  {
-    id: "84a16ee9-4133-4b14-b5ee-8d9e2256d6aa",
-    label: "Maison du Savoir — Belval Campus",
-  },
+const SIZE_OPTIONS: { value: SizeCategory; label: string }[] = [
+  { value: "SMALL", label: "Small — Envelopes & compact boxes" },
+  { value: "MEDIUM", label: "Medium — Standard shoebox / apparel" },
+  { value: "LARGE", label: "Large — Bulky parcels & equipment" },
 ];
+
+function getDefaultExpectedDelivery(): string {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  tomorrow.setMinutes(tomorrow.getMinutes() - tomorrow.getTimezoneOffset());
+  return tomorrow.toISOString().slice(0, 16);
+}
 
 export function RegisterParcelDialog({
   open,
   submitting,
   error,
+  stations: externalStations,
   onClose,
   onSubmit,
 }: RegisterParcelDialogProps) {
-  const defaultDelivery = new Date(Date.now() + 24 * 3600_000)
-    .toISOString()
-    .slice(0, 16);
-
   const [trackingNumber, setTrackingNumber] = useState("");
   const [sizeCategory, setSizeCategory] = useState<SizeCategory>("MEDIUM");
   const [recipientContact, setRecipientContact] = useState("");
-  const [expectedDelivery, setExpectedDelivery] = useState(defaultDelivery);
+  const [expectedDelivery, setExpectedDelivery] = useState(
+    getDefaultExpectedDelivery
+  );
   const [preferredLockerId, setPreferredLockerId] = useState("");
   const [notes, setNotes] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [fetchedStations, setFetchedStations] = useState<LockerDetails[]>([]);
 
-  const handleFormSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
+  const stations = externalStations ?? fetchedStations;
+
+  useEffect(() => {
+    if (!open || externalStations) return;
+    let cancelled = false;
+    courierApi
+      .listLockers()
+      .then((list) => {
+        if (!cancelled) setFetchedStations(list);
+      })
+      .catch(() => {
+        // Keep "No preferred station" selectable if station lookup fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, externalStations]);
+
+  const resetForm = () => {
+    setTrackingNumber("");
+    setSizeCategory("MEDIUM");
+    setRecipientContact("");
+    setExpectedDelivery(getDefaultExpectedDelivery());
+    setPreferredLockerId("");
+    setNotes("");
+    setLocalError(null);
+  };
+
+  const handleClose = () => {
+    if (submitting) return;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    resetForm();
+    onClose();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (
-      !trackingNumber.trim() ||
-      !recipientContact.trim() ||
-      !expectedDelivery ||
-      submitting
-    )
+    setLocalError(null);
+
+    if (!trackingNumber.trim()) {
+      setLocalError("Tracking barcode / external ID is required.");
       return;
+    }
+    if (!recipientContact.trim()) {
+      setLocalError("Recipient email or phone number is required.");
+      return;
+    }
+    if (!expectedDelivery) {
+      setLocalError("Expected delivery date and time is required.");
+      return;
+    }
 
     await onSubmit({
       trackingNumber,
@@ -70,138 +125,150 @@ export function RegisterParcelDialog({
       preferredLockerId: preferredLockerId || undefined,
       notes: notes || undefined,
     });
-
-    setTrackingNumber("");
-    setRecipientContact("");
-    setNotes("");
   };
 
-  return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <Box component="form" onSubmit={handleFormSubmit}>
-        <DialogTitle sx={styles.dialogTitle}>
-          Register Incoming Parcel
-        </DialogTitle>
+  const lockerOptions = [
+    { id: "", label: "No preferred station (choose during assignment)" },
+    ...stations.map((s) => ({ id: s.lockerId, label: s.name })),
+  ];
 
+  const activeValue = lockerOptions.some((o) => o.id === preferredLockerId)
+    ? preferredLockerId
+    : "";
+
+  return (
+    <Dialog
+      open={open}
+      onClose={handleClose}
+      maxWidth="md"
+      fullWidth
+      slotProps={{ transition: { unmountOnExit: true } }}
+    >
+      <DialogTitle sx={styles.dialogTitle}>Register Inbound Parcel</DialogTitle>
+
+      <Box component="form" onSubmit={handleSubmit}>
         <DialogContent dividers sx={styles.dialogContent}>
-          {error && (
+          {(localError || error) && (
             <Alert severity="error" sx={styles.alert}>
-              {error}
+              {localError || error}
             </Alert>
           )}
 
-          {/* Two-column layout inspired by Image 2 (Shipment Details + Package Characteristics) */}
           <Grid container spacing={3}>
             <Grid size={{ xs: 12, md: 6 }}>
-              <Box sx={styles.panelBox}>
-                <Typography variant="subtitle1" sx={styles.panelHeading}>
-                  Shipment &amp; Recipient
-                </Typography>
+              <Typography variant="subtitle2" sx={styles.sectionHeading}>
+                1. Shipment &amp; Recipient Details
+              </Typography>
+              <Divider sx={styles.sectionDivider} />
 
-                <Stack spacing={2.25}>
-                  <TextField
-                    required
-                    fullWidth
-                    autoFocus
-                    label="Barcode / Tracking Number"
-                    placeholder="e.g. LU-2026-88412"
-                    disabled={submitting}
-                    value={trackingNumber}
-                    onChange={(e) => setTrackingNumber(e.target.value)}
-                  />
+              <Stack spacing={2.25}>
+                <TextField
+                  required
+                  fullWidth
+                  label="Tracking Barcode / External ID"
+                  placeholder="e.g., LU-2026-984512"
+                  value={trackingNumber}
+                  disabled={submitting}
+                  onChange={(e) => setTrackingNumber(e.target.value)}
+                  sx={styles.inputField}
+                />
 
-                  <TextField
-                    required
-                    fullWidth
-                    label="Recipient Contact (Email or Phone)"
-                    placeholder="recipient@example.lu or +352621000111"
-                    disabled={submitting}
-                    value={recipientContact}
-                    onChange={(e) => setRecipientContact(e.target.value)}
-                  />
+                <TextField
+                  required
+                  fullWidth
+                  label="Recipient Contact (Email or Phone)"
+                  placeholder="recipient@example.lu or +352621000111"
+                  value={recipientContact}
+                  disabled={submitting}
+                  onChange={(e) => setRecipientContact(e.target.value)}
+                  sx={styles.inputField}
+                />
 
-                  <TextField
-                    select
-                    fullWidth
-                    label="Preferred Locker Station (Optional)"
-                    disabled={submitting}
-                    value={preferredLockerId}
-                    onChange={(e) => setPreferredLockerId(e.target.value)}
-                  >
-                    {KNOWN_LOCKERS.map((loc) => (
-                      <MenuItem key={loc.id} value={loc.id}>
-                        {loc.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Stack>
-              </Box>
+                <TextField
+                  select
+                  fullWidth
+                  label="Preferred Destination Locker"
+                  value={activeValue}
+                  disabled={submitting}
+                  onChange={(e) => setPreferredLockerId(e.target.value)}
+                  sx={styles.inputField}
+                >
+                  {lockerOptions.map((item) => (
+                    <MenuItem key={item.id || "none"} value={item.id}>
+                      {item.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Stack>
             </Grid>
 
             <Grid size={{ xs: 12, md: 6 }}>
-              <Box sx={styles.panelBox}>
-                <Typography variant="subtitle1" sx={styles.panelHeading}>
-                  Package Characteristics
-                </Typography>
+              <Typography variant="subtitle2" sx={styles.sectionHeading}>
+                2. Package Characteristics
+              </Typography>
+              <Divider sx={styles.sectionDivider} />
 
-                <Stack spacing={2.25}>
-                  <TextField
-                    select
-                    required
-                    fullWidth
-                    label="Package Size Category"
-                    disabled={submitting}
-                    value={sizeCategory}
-                    onChange={(e) =>
-                      setSizeCategory(e.target.value as SizeCategory)
-                    }
-                  >
-                    <MenuItem value="SMALL">
-                      SMALL (Letters, small boxes)
+              <Stack spacing={2.25}>
+                <TextField
+                  select
+                  required
+                  fullWidth
+                  label="Package Size Category"
+                  value={sizeCategory}
+                  disabled={submitting}
+                  onChange={(e) =>
+                    setSizeCategory(e.target.value as SizeCategory)
+                  }
+                  sx={styles.inputField}
+                >
+                  {SIZE_OPTIONS.map((opt) => (
+                    <MenuItem key={opt.value} value={opt.value}>
+                      {opt.label}
                     </MenuItem>
-                    <MenuItem value="MEDIUM">
-                      MEDIUM (Standard shoebox / apparel)
-                    </MenuItem>
-                    <MenuItem value="LARGE">LARGE (Oversized parcel)</MenuItem>
-                  </TextField>
+                  ))}
+                </TextField>
 
-                  <TextField
-                    required
-                    fullWidth
-                    type="datetime-local"
-                    label="Expected Delivery Date & Time"
-                    slotProps={{ inputLabel: { shrink: true } }}
-                    disabled={submitting}
-                    value={expectedDelivery}
-                    onChange={(e) => setExpectedDelivery(e.target.value)}
-                  />
+                <TextField
+                  required
+                  fullWidth
+                  type="datetime-local"
+                  label="Expected Delivery Date & Time"
+                  value={expectedDelivery}
+                  disabled={submitting}
+                  onChange={(e) => setExpectedDelivery(e.target.value)}
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  sx={styles.inputField}
+                />
 
-                  <TextField
-                    fullWidth
-                    multiline
-                    rows={2}
-                    label="Delivery Notes (Optional)"
-                    placeholder="e.g. Fragile, handle with care"
-                    disabled={submitting}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                  />
-                </Stack>
-              </Box>
+                <TextField
+                  fullWidth
+                  multiline
+                  rows={2}
+                  label="Handling Instructions / Notes (Optional)"
+                  placeholder="e.g., Fragile — keep upright"
+                  value={notes}
+                  disabled={submitting}
+                  onChange={(e) => setNotes(e.target.value)}
+                  sx={styles.inputField}
+                />
+              </Stack>
             </Grid>
           </Grid>
         </DialogContent>
 
         <DialogActions sx={styles.dialogActions}>
-          <Button onClick={onClose} disabled={submitting} sx={styles.cancelBtn}>
+          <Button
+            type="button"
+            onClick={handleClose}
+            disabled={submitting}
+            sx={styles.cancelBtn}
+          >
             Cancel
           </Button>
           <Button
             type="submit"
             variant="contained"
-            disabled={
-              submitting || !trackingNumber.trim() || !recipientContact.trim()
-            }
+            disabled={submitting}
             sx={styles.submitBtn}
           >
             {submitting ? "Registering..." : "Register Parcel"}
@@ -225,17 +292,18 @@ const styles: Record<string, SxProps<Theme>> = {
     mb: 2.5,
     borderRadius: 2,
   },
-  panelBox: {
-    bgcolor: "#FFFFFF",
-    p: 2.5,
-    borderRadius: 2.5,
-    border: "1px solid #E2E8F0",
-    height: "100%",
-  },
-  panelHeading: {
+  sectionHeading: {
     fontWeight: 800,
     color: "primary.main",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
+  sectionDivider: {
+    mt: 0.75,
     mb: 2,
+  },
+  inputField: {
+    bgcolor: "#FFFFFF",
   },
   dialogActions: {
     px: 3,
