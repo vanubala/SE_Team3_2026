@@ -1,11 +1,11 @@
 """Saving and loading parcels."""
 from uuid import UUID
 
-from sqlalchemy import select, update, func
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Parcel, ParcelStatus
+from app.db.models import Compartment, Locker, Parcel, ParcelStatus
 
 
 class ParcelRepository:
@@ -34,8 +34,8 @@ class ParcelRepository:
         return self.session.get(Parcel, parcel_id)
 
     def find_by_courier(self, courier_id: UUID, status: str | None = None) -> list[Parcel]:
-        from app.db.models import Compartment, Locker
-
+        """Returns the courier's parcels, oldest first. Each parcel also gets compartment_number, locker_id and
+        locker_name (the assigned locker, or the preferred one before assignment). These three are not columns."""
         query = (
             select(Parcel, Compartment.compartment_number, Locker.locker_id, Locker.name)
             .outerjoin(Compartment, Parcel.compartment_id == Compartment.compartment_id)
@@ -55,9 +55,8 @@ class ParcelRepository:
         parcels: list[Parcel] = []
         for parcel, comp_num, resolved_locker_id, resolved_locker_name in rows:
             parcel.compartment_number = comp_num
+            parcel.locker_id = resolved_locker_id
             parcel.locker_name = resolved_locker_name
-            if resolved_locker_id is not None:
-                parcel.preferred_locker_id = resolved_locker_id
             parcels.append(parcel)
         return parcels
 

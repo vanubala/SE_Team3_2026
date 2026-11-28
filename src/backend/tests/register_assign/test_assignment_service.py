@@ -27,16 +27,15 @@ def register(uow, tracking_number="LU-1", size="MEDIUM", courier_id=COURIER) -> 
     return RegistrationService(uow, NAMESPACE, now=lambda: NOW).register_parcel(courier_id, form).parcel_id
 
 
-@pytest.mark.parametrize("size, recommended, offered", [
-    ("SMALL", "comp-01", ["comp-01", "comp-02", "comp-04", "comp-09"]),
-    ("MEDIUM", "comp-04", ["comp-04", "comp-09"]),
-    ("LARGE", "comp-09", ["comp-09"]),
-])
-def test_recommends_the_smallest_compartment_the_parcel_fits_in(uow, belval, size, recommended, offered):
+@pytest.mark.parametrize("size, recommended", [("SMALL", "comp-01"), ("MEDIUM", "comp-04"), ("LARGE", "comp-09")])
+def test_recommends_the_smallest_compartment_the_parcel_fits_in(uow, belval, size, recommended):
     best, compartments = AssignmentService(uow).get_available_and_recommended_compartments(belval, size)
 
     assert best.compartment_id == uid(recommended)
-    assert [c.compartment_id for c in compartments] == [uid(name) for name in offered]
+    # Every compartment of the locker is returned, ordered by number, whatever its size or status.
+    assert [(c.compartment_number, c.status) for c in compartments] == [
+        (1, "AVAILABLE"), (2, "AVAILABLE"), (3, "RESERVED"), (4, "AVAILABLE"), (9, "AVAILABLE")
+    ]
 
 
 def test_never_offers_reserved_occupied_or_maintenance_compartments(uow, session):
@@ -62,6 +61,12 @@ def test_unknown_locker_and_unknown_size(uow, belval):
         AssignmentService(uow).get_available_and_recommended_compartments(uid("loc-nowhere"), "SMALL")
     with pytest.raises(InvalidParcelData):
         AssignmentService(uow).get_available_and_recommended_compartments(belval, "HUGE")
+
+
+def test_get_locker_returns_the_locker_or_raises_for_an_unknown_one(uow, belval):
+    assert AssignmentService(uow).get_locker(belval).name == "Belval Plaza Station"
+    with pytest.raises(LockerNotFound):
+        AssignmentService(uow).get_locker(uid("loc-nowhere"))
 
 
 def test_assigns_the_parcel_and_reserves_the_compartment(uow, belval):

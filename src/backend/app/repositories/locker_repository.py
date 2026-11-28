@@ -18,14 +18,6 @@ class LockerRepository:
     def find_compartment(self, compartment_id: UUID) -> Compartment | None:
         return self.session.get(Compartment, compartment_id)
 
-    def find_available_compartments(self, locker_id: UUID, sizes: list[str]) -> list[Compartment]:
-        query = select(Compartment).where(
-            Compartment.locker_id == locker_id,
-            Compartment.status == CompartmentStatus.AVAILABLE,
-            Compartment.size_category.in_(sizes),
-        )
-        return list(self.session.scalars(query))
-    
     def find_all_compartments(self, locker_id: UUID) -> list[Compartment]:
         query = (
             select(Compartment)
@@ -33,7 +25,7 @@ class LockerRepository:
             .order_by(Compartment.compartment_number)
         )
         return list(self.session.scalars(query))
-    
+
     def reserve_compartment(self, locker_id: UUID, compartment_id: UUID) -> bool:
         # Shared lock on the locker row, so the locker cannot be set offline during the reservation. The caller commits.
         locker_status = self.session.scalar(
