@@ -19,8 +19,9 @@ All routes need a courier token (`require_courier`): 401 without a valid token, 
 | Route | Response | Errors |
 |---|---|---|
 | `POST /api/parcels` | 201, the registered parcel | 400, 401, 403, 409, 503 |
-| `GET /api/parcels?status=REGISTERED` | 200, the courier's parcels | 400, 401, 403 |
-| `GET /api/lockers/{lockerId}/compartments?size=MEDIUM` | 200, the available compartments and the recommended one | 400, 401, 403, 404, 409 |
+| `GET /api/parcels?status=REGISTERED` | 200, the courier's parcels, each with its locker (`lockerId`, `lockerName`) and its compartment once assigned | 400, 401, 403 |
+| `GET /api/lockers/{lockerId}` | 200, name, address, opening hours and status of the locker | 401, 403, 404 |
+| `GET /api/lockers/{lockerId}/compartments?size=MEDIUM` | 200, all compartments of the locker with their status, and the recommended one | 400, 401, 403, 404, 409 |
 | `POST /api/parcels/{parcelId}/assign` | 200, the assignment | 400, 401, 403, 404, 409 |
 
 | Error | Status |
@@ -41,12 +42,12 @@ All routes need a courier token (`require_courier`): 401 without a valid token, 
 
 ## AssignmentService
 
-| | `get_available_and_recommended_compartments` | `assign_compartment` |
-|---|---|---|
-| Input | locker ID, parcel size | courier ID, parcel ID, locker ID, compartment ID |
-| Returns | the recommended compartment (the smallest that fits) and all fitting `AVAILABLE` compartments, smallest first | the parcel and the compartment |
-| Errors | `InvalidParcelData`, `LockerNotFound`, `LockerUnavailable`, `NoCompartmentAvailable` | `ParcelNotFound` (also for another courier's parcel), `ParcelNotRegistered`, `LockerNotFound`, `LockerUnavailable`, `CompartmentNotFound`, `CompartmentTooSmall`, `CompartmentTaken` |
-| Rules | only compartments of an `ONLINE` locker | only the courier who registered the parcel can assign it; a compartment is never reserved for two parcels at the same time and a parcel gets one compartment (NFR_04); nothing changed on error |
+| | `get_locker` | `get_available_and_recommended_compartments` | `assign_compartment` |
+|---|---|---|---|
+| Input | locker ID | locker ID, parcel size | courier ID, parcel ID, locker ID, compartment ID |
+| Returns | the locker | the recommended compartment (the smallest `AVAILABLE` one that fits) and all compartments of the locker, ordered by number | the parcel and the compartment |
+| Errors | `LockerNotFound` | `InvalidParcelData`, `LockerNotFound`, `LockerUnavailable`, `NoCompartmentAvailable` | `ParcelNotFound` (also for another courier's parcel), `ParcelNotRegistered`, `LockerNotFound`, `LockerUnavailable`, `CompartmentNotFound`, `CompartmentTooSmall`, `CompartmentTaken` |
+| Rules | | the locker must be `ONLINE`; the list also contains compartments that cannot be chosen (too small or not `AVAILABLE`) | only the courier who registered the parcel can assign it; a compartment is never reserved for two parcels at the same time and a parcel gets one compartment (NFR_04); nothing changed on error |
 
 ## ParcelRepository
 
@@ -55,7 +56,7 @@ All routes need a courier token (`require_courier`): 401 without a valid token, 
 | `exists_by_tracking_number` | tracking number | true or false |
 | `save` | new parcel | true if saved, false if the tracking number is already taken; raises the database error otherwise |
 | `find_by_id` | parcel ID | the parcel or `None` |
-| `find_by_courier` | courier ID, status (optional) | the parcels, oldest first |
+| `find_by_courier` | courier ID, status (optional) | the parcels, oldest first, each with `compartment_number`, `locker_id` and `locker_name` (the assigned locker, or the preferred one before assignment) |
 | `update_assignment` | parcel ID, compartment ID | true if the parcel was `REGISTERED` and is now `ASSIGNED` |
 
 ## LockerRepository
@@ -66,7 +67,7 @@ The four functions that assignment needs. `reserve_compartment` has the same sig
 |---|---|---|
 | `find_locker` | locker ID | the locker or `None` |
 | `find_compartment` | compartment ID | the compartment or `None` |
-| `find_available_compartments` | locker ID, sizes | the `AVAILABLE` compartments of those sizes |
+| `find_all_compartments` | locker ID | all compartments of the locker, ordered by number |
 | `reserve_compartment` | locker ID, compartment ID | true if the locker is `ONLINE` and the compartment was `AVAILABLE` and is now `RESERVED` |
 
 ## Design decisions
@@ -75,7 +76,8 @@ The four functions that assignment needs. `reserve_compartment` has the same sig
 - Parcel IDs are uuid5 of the tracking number in the namespace `PARCEL_ID_NAMESPACE` (FR_03). Without that setting, a random namespace is used at each start; IDs already saved stay valid.
 - Only the courier who registered a parcel can assign it. Other couriers get 404.
 - The pickup deadline is empty after registration. The deposit module sets it.
-- `GET /api/lockers/{lockerId}/compartments` returns 409 when no available compartment fits.
+- `GET /api/lockers/{lockerId}/compartments` returns all compartments so the dashboard can show the whole locker. It returns 409 when no available compartment fits. The assign route checks size and availability again.
+- In the parcel list, `preferredLockerId` is the locker chosen at registration. `lockerId` and `lockerName` are the locker the parcel is assigned to, or the preferred one before assignment.
 
 ## Tests
 

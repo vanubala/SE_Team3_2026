@@ -29,7 +29,7 @@ def check_migration_and_seed(engine):
         assert set(inspect(conn).get_table_names())==TABLES
     with Session(engine) as db:
         seed_demo(db,'courier-first-password','admin-first-password'); db.commit()
-        assert [db.scalar(select(func.count()).select_from(model)) for model in (User,Locker,Compartment,Parcel,PickupCode)]==[2,2,12,1,0]
+        assert [db.scalar(select(func.count()).select_from(model)) for model in (User,Locker,Compartment,Parcel,PickupCode)]==[2,2,24,1,0]
         courier=db.get(User,demo_id('courier')); original=courier.password_hash
         assert verify_password('courier-first-password', original)
         c=db.get(Compartment,demo_id('belval:1')); c.status='MAINTENANCE'; db.commit()
