@@ -48,3 +48,22 @@ class LockerRepository:
             .values(status=CompartmentStatus.RESERVED, version=Compartment.version + 1)
         )
         return result.rowcount == 1
+    
+    def get_compartment_for_update(self, compartment_id: UUID) -> Compartment | None:
+        return self.session.scalar(
+            select(Compartment)
+            .where(Compartment.compartment_id == compartment_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+    def occupy_compartment(self, compartment_id: UUID) -> bool:
+        result = self.session.execute(
+            update(Compartment)
+            .where(
+                Compartment.compartment_id == compartment_id,
+                Compartment.status == CompartmentStatus.RESERVED,
+            )
+            .values(status=CompartmentStatus.OCCUPIED, version=Compartment.version + 1)
+        )
+        return result.rowcount == 1

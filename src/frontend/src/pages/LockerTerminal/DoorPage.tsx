@@ -21,7 +21,7 @@ interface DoorLocationState {
 export function TerminalDoorPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { setFeedback } = useOutletContext<TerminalOutletContext>();
+  const { lockerId, setFeedback } = useOutletContext<TerminalOutletContext>();
   const [loading, setLoading] = useState(false);
 
   const state = location.state as DoorLocationState | null;
@@ -39,7 +39,10 @@ export function TerminalDoorPage() {
     try {
       if (state.mode === "PICKUP") {
         if (!state.compartmentId || !state.pickupSessionToken) {
-          throw new TerminalApiError("Pickup session missing. Please enter your code again.", "INVALID_CODE");
+          throw new TerminalApiError(
+            "Pickup session missing. Please enter your code again.",
+            "INVALID_CODE"
+          );
         }
         await terminalApi.confirmPickup(
           state.parcelId,
@@ -52,9 +55,16 @@ export function TerminalDoorPage() {
         });
       } else {
         if (!state.compartmentId) {
-          throw new TerminalApiError("Deposit session missing. Please enter the Parcel ID again.", "CONFLICT");
+          throw new TerminalApiError(
+            "Deposit session missing. Please enter the Parcel ID again.",
+            "CONFLICT"
+          );
         }
-        await terminalApi.confirmDeposit(state.parcelId, state.compartmentId);
+        await terminalApi.confirmDeposit(
+          lockerId,
+          state.parcelId,
+          state.compartmentId
+        );
         setFeedback({
           severity: "success",
           message: `Compartment #${state.compartmentNumber} closed. Parcel deposited & recipient notified!`,

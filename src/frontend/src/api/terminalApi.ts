@@ -15,12 +15,13 @@ export interface TerminalStation {
   operationalStatus: "ONLINE" | "OFFLINE" | "MAINTENANCE";
 }
 
-function buildHeaders(): HeadersInit {
+function buildHeaders(extraHeaders?: Record<string, string>): HeadersInit {
   return {
     "Content-Type": "application/json",
     ...(env.terminalToken
       ? { Authorization: `Bearer ${env.terminalToken}` }
       : {}),
+    ...extraHeaders,
   };
 }
 
@@ -66,13 +67,14 @@ async function getJson<T>(path: string): Promise<T> {
 
 async function postJson<T>(
   path: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  extraHeaders?: Record<string, string>
 ): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${env.apiUrl}${path}`, {
       method: "POST",
-      headers: buildHeaders(),
+      headers: buildHeaders(extraHeaders),
       body: JSON.stringify(body),
     });
   } catch {
@@ -92,13 +94,17 @@ export const terminalApi = {
       parcelId,
     }),
 
-  confirmDeposit: (parcelId: string, compartmentId: string) =>
-    postJson<DepositConfirmResponse>("/terminal/deposit/confirm", {
-      parcelId,
-      compartmentId,
-      doorClosed: true,
-      parcelDetected: true,
-    }),
+  confirmDeposit: (lockerId: string, parcelId: string, compartmentId: string) =>
+    postJson<DepositConfirmResponse>(
+      "/terminal/deposit/confirm",
+      {
+        parcelId,
+        compartmentId,
+        doorClosed: true,
+        parcelDetected: true,
+      },
+      { "X-Locker-Id": lockerId }
+    ),
 
   // UC4: Guest Recipient Pick-Up
   verifyPickupPin: (lockerId: string, pickupCode: string) =>
