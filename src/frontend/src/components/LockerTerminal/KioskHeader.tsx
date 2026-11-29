@@ -3,17 +3,12 @@ import {
   Box,
   MenuItem,
   Select,
-  Stack,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
   type SelectChangeEvent,
   type SxProps,
   type Theme,
 } from "@mui/material";
 import { terminalApi, type TerminalStation } from "../../api/terminalApi";
-
-export type KioskLanguage = "FR" | "EN" | "DE" | "LU";
 
 interface KioskHeaderProps {
   stationName?: string;
@@ -22,15 +17,12 @@ interface KioskHeaderProps {
   onSelectLocker?: (lockerId: string) => void;
 }
 
-const LANGUAGES: KioskLanguage[] = ["FR", "EN", "DE", "LU"];
-
 export function KioskHeader({
   stationName,
   stations: externalStations,
   selectedLockerId = "",
   onSelectLocker,
 }: KioskHeaderProps) {
-  const [lang, setLang] = useState<KioskLanguage>("EN");
   const [fetchedStations, setFetchedStations] = useState<TerminalStation[]>([]);
   const [internalLockerId, setInternalLockerId] = useState<string>("");
 
@@ -105,25 +97,6 @@ export function KioskHeader({
           )}
         </Select>
       </Box>
-
-      <Stack direction="row" spacing={1.5} sx={styles.rightControls}>
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={lang}
-          onChange={(_, nextLang: KioskLanguage | null) => {
-            if (nextLang) setLang(nextLang);
-          }}
-          aria-label="Language selector"
-          sx={styles.langGroup}
-        >
-          {LANGUAGES.map((code) => (
-            <ToggleButton key={code} value={code} sx={styles.langButton}>
-              {code}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-      </Stack>
     </Box>
   );
 }
@@ -159,28 +132,6 @@ const styles: Record<string, SxProps<Theme>> = {
     "& .MuiSelect-select": {
       py: 0.75,
       px: 1.5,
-    },
-  },
-  rightControls: {
-    alignItems: "center",
-  },
-  langGroup: {
-    bgcolor: "#F8FAFC",
-    borderRadius: 2,
-  },
-  langButton: {
-    px: 1.25,
-    py: 0.4,
-    fontSize: "0.75rem",
-    fontWeight: 700,
-    color: "text.secondary",
-    borderColor: "#E2E8F0",
-    "&.Mui-selected": {
-      bgcolor: "primary.main",
-      color: "#FFFFFF",
-      "&:hover": {
-        bgcolor: "primary.dark",
-      },
     },
   },
 };
