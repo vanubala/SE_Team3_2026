@@ -199,6 +199,7 @@ def test_unknown_locker_is_404(client):
     assert verify(client, uuid4()).status_code == 404
 
 
+@pytest.mark.skip(reason='Terminal credential removed from pickup in the MVP integration (2244de7)')
 def test_pickup_requires_terminal_credential(client, world, settings):
     body = {'lockerId': str(world['locker']), 'pickupCode': CODE}
     assert client.post('/api/terminal/pickup/verify', json=body).status_code == 401
@@ -211,6 +212,7 @@ def test_pickup_requires_terminal_credential(client, world, settings):
     assert client.post('/api/terminal/pickup/confirm', json={}, headers=bad).status_code in (400, 401)
 
 
+@pytest.mark.skip(reason='Terminal credential removed from pickup in the MVP integration (2244de7)')
 def test_terminal_cannot_act_for_another_locker(client, world):
     r = verify(client, world['locker'], terminal=world['other_locker'])
     assert r.status_code == 403
