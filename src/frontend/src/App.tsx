@@ -15,24 +15,20 @@ export function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Public Staff Login */}
           <Route path="/login" element={<LoginUI />} />
 
-          {/* Public Kiosk Terminal (UC3 & UC4) */}
           <Route path="/terminal" element={<TerminalLayout />}>
             <Route index element={<TerminalHomePage />} />
             <Route path=":mode" element={<TerminalCodePage />} />
             <Route path="door-open" element={<TerminalDoorPage />} />
           </Route>
 
-          {/* Protected Courier Portal (UC1 & UC2) */}
           <Route element={<ProtectedRoute allowedRole="COURIER" />}>
             <Route element={<LayoutShell />}>
               <Route path="/courier" element={<CourierDashboard />} />
             </Route>
           </Route>
 
-          {/* Protected Administrator Portal (UC5) */}
           <Route element={<ProtectedRoute allowedRole="ADMIN" />}>
             <Route element={<LayoutShell />}>
               <Route path="/admin" element={<AdminDashboard />} />
