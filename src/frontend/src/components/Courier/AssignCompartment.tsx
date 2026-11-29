@@ -33,6 +33,13 @@ const SIZE_RANK: Record<Parcel["sizeCategory"], number> = {
   LARGE: 2,
 };
 
+interface CompartmentOptions {
+  key: string;
+  compartments: Compartment[];
+  recommendedId: string | null;
+  error: string | null;
+}
+
 export function AssignCompartmentDialog({
   parcel,
   stations: externalStations,
@@ -40,11 +47,12 @@ export function AssignCompartmentDialog({
   onAssigned,
 }: AssignCompartmentDialogProps) {
   const [fetchedStations, setFetchedStations] = useState<LockerDetails[]>([]);
-  const [lockerId, setLockerId] = useState("");
-  const [compartments, setCompartments] = useState<Compartment[]>([]);
-  const [recommendedId, setRecommendedId] = useState<string | null>(null);
+  const [chosenLocker, setChosenLocker] = useState<{
+    parcelId: string;
+    lockerId: string;
+  } | null>(null);
+  const [options, setOptions] = useState<CompartmentOptions | null>(null);
   const [selectedCompId, setSelectedCompId] = useState<string>("");
-  const [loadingOptions, setLoadingOptions] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,44 +80,48 @@ export function AssignCompartmentDialog({
     };
   }, [parcel, externalStations]);
 
-  useEffect(() => {
-    if (!parcel || stations.length === 0) return;
-    const preferred = parcel.preferredLockerId;
-    const valid = preferred && stations.some((s) => s.lockerId === preferred);
-    setLockerId(valid ? preferred : stations[0].lockerId);
-  }, [parcel, stations]);
-
-  const activeLockerId = stations.some((s) => s.lockerId === lockerId)
-    ? lockerId
-    : (stations[0]?.lockerId ?? "");
+  // The courier's choice of station only counts for the parcel it was made for.
+  // Otherwise the preferred station is used, then the first one.
+  const isStation = (id: string) => stations.some((s) => s.lockerId === id);
+  const chosenId =
+    parcel && chosenLocker?.parcelId === parcel.parcelId
+      ? chosenLocker.lockerId
+      : "";
+  const preferredId = parcel?.preferredLockerId ?? "";
+  const activeLockerId = isStation(chosenId)
+    ? chosenId
+    : isStation(preferredId)
+      ? preferredId
+      : (stations[0]?.lockerId ?? "");
 
   useEffect(() => {
     if (!parcel || !activeLockerId) return;
-
+    const key = `${parcel.parcelId}:${activeLockerId}`;
     let cancelled = false;
-    setLoadingOptions(true);
-    setError(null);
-    setCompartments([]);
-    setSelectedCompId("");
 
     courierApi
       .getAvailableCompartments(activeLockerId, parcel.sizeCategory)
       .then((res) => {
         if (cancelled) return;
-        setCompartments(res.availableCompartments);
-        setRecommendedId(res.recommendedCompartmentId);
+        setOptions({
+          key,
+          compartments: res.availableCompartments,
+          recommendedId: res.recommendedCompartmentId,
+          error: null,
+        });
         setSelectedCompId(res.recommendedCompartmentId);
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(
-          err instanceof ApiError
-            ? err.message
-            : "Unable to load available compartments."
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingOptions(false);
+        setOptions({
+          key,
+          compartments: [],
+          recommendedId: null,
+          error:
+            err instanceof ApiError
+              ? err.message
+              : "Unable to load available compartments.",
+        });
       });
 
     return () => {
@@ -117,16 +129,32 @@ export function AssignCompartmentDialog({
     };
   }, [parcel, activeLockerId]);
 
+  // Only show the compartments loaded for this parcel and station.
+  const optionsKey =
+    parcel && activeLockerId ? `${parcel.parcelId}:${activeLockerId}` : null;
+  const current = options?.key === optionsKey ? options : null;
+  const compartments = current?.compartments ?? [];
+  const recommendedId = current?.recommendedId ?? null;
+  const loadingOptions = optionsKey !== null && current === null;
+  const selectedId = compartments.some((c) => c.compartmentId === selectedCompId)
+    ? selectedCompId
+    : "";
+  const shownError = error ?? current?.error ?? null;
+
   const handleClose = () => {
     if (submitting) return;
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    setError(null);
+    setChosenLocker(null);
+    setOptions(null);
+    setSelectedCompId("");
     onClose();
   };
 
   const handleConfirm = async () => {
-    if (!parcel || !activeLockerId || !selectedCompId || submitting) return;
+    if (!parcel || !activeLockerId || !selectedId || submitting) return;
     setSubmitting(true);
     setError(null);
 
@@ -134,7 +162,7 @@ export function AssignCompartmentDialog({
       const res = await courierApi.assignCompartment(
         parcel.parcelId,
         activeLockerId,
-        selectedCompId
+        selectedId
       );
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
@@ -181,7 +209,12 @@ export function AssignCompartmentDialog({
           label="Target Locker Station"
           value={activeLockerId}
           disabled={loadingOptions || submitting || stations.length === 0}
-          onChange={(e) => setLockerId(e.target.value)}
+          onChange={(e) => {
+            if (parcel) {
+              setChosenLocker({ parcelId: parcel.parcelId, lockerId: e.target.value });
+            }
+            setError(null);
+          }}
           sx={styles.stationSelect}
         >
           {stations.map((st) => (
@@ -191,9 +224,9 @@ export function AssignCompartmentDialog({
           ))}
         </TextField>
 
-        {error && (
+        {shownError && (
           <Alert severity="error" sx={styles.alert}>
-            {error}
+            {shownError}
           </Alert>
         )}
 
@@ -210,7 +243,7 @@ export function AssignCompartmentDialog({
 
               <LockerBankGrid
                 compartments={compartments}
-                selectedCompartmentId={selectedCompId}
+                selectedCompartmentId={selectedId}
                 recommendedCompartmentId={recommendedId}
                 isSelectable={(comp) =>
                   parcel !== null &&
@@ -238,7 +271,7 @@ export function AssignCompartmentDialog({
         <Button
           type="button"
           variant="contained"
-          disabled={submitting || loadingOptions || !selectedCompId}
+          disabled={submitting || loadingOptions || !selectedId}
           onClick={handleConfirm}
           sx={styles.confirmBtn}
         >

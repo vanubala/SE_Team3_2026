@@ -173,36 +173,38 @@ export function AdminDashboard() {
   const [compSubmitting, setCompSubmitting] = useState(false);
   const [compError, setCompError] = useState<string | null>(null);
 
-  const loadStations = useCallback(async () => {
-    setLoading(true);
-    try {
-      const list = await adminApi.getLockersOverview();
-      setIsOfflinePreview(false);
-      setStations(list);
-      if (list.length > 0) {
-        setSelectedLockerId((prev) =>
-          list.some((s) => s.lockerId === prev) ? prev : list[0].lockerId
-        );
-      }
-    } catch (err) {
-      // Fallback to preview station when backend server is unreachable
-      if (err instanceof ApiError && err.code === "NETWORK") {
-        setIsOfflinePreview(true);
-        setStations((prev) => (prev.length > 0 ? prev : [PREVIEW_STATION]));
-        setSelectedLockerId((prev) => prev || PREVIEW_STATION.lockerId);
-      } else {
-        setFeedback({
-          severity: "error",
-          message:
-            err instanceof ApiError
-              ? err.message
-              : "Unable to load locker stations.",
-        });
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadStations = useCallback(
+    () =>
+      adminApi
+        .getLockersOverview()
+        .then((list) => {
+          setIsOfflinePreview(false);
+          setStations(list);
+          if (list.length > 0) {
+            setSelectedLockerId((prev) =>
+              list.some((s) => s.lockerId === prev) ? prev : list[0].lockerId
+            );
+          }
+        })
+        .catch((err) => {
+          // Fallback to preview station when backend server is unreachable
+          if (err instanceof ApiError && err.code === "NETWORK") {
+            setIsOfflinePreview(true);
+            setStations((prev) => (prev.length > 0 ? prev : [PREVIEW_STATION]));
+            setSelectedLockerId((prev) => prev || PREVIEW_STATION.lockerId);
+          } else {
+            setFeedback({
+              severity: "error",
+              message:
+                err instanceof ApiError
+                  ? err.message
+                  : "Unable to load locker stations.",
+            });
+          }
+        })
+        .finally(() => setLoading(false)),
+    []
+  );
 
   useEffect(() => {
     loadStations();
@@ -279,6 +281,7 @@ export function AdminDashboard() {
             activeCompartment?.compartmentNumber ?? ""
           } updated to ${res.status}.`,
       });
+      setLoading(true);
       await loadStations();
     } catch (err) {
       setCompError(
@@ -330,6 +333,7 @@ export function AdminDashboard() {
           res.warning ??
           `Station "${currentStation.name}" is now ${res.status}.`,
       });
+      setLoading(true);
       await loadStations();
     } catch (err) {
       setFeedback({
@@ -380,7 +384,10 @@ export function AdminDashboard() {
             variant="outlined"
             size="medium"
             disabled={loading}
-            onClick={loadStations}
+            onClick={() => {
+              setLoading(true);
+              loadStations();
+            }}
             sx={styles.refreshBtn}
           >
             Refresh

@@ -18,7 +18,7 @@ import { CourierStatsRow } from "../components/Courier/CourierStats";
 import { LockerInfoDialog } from "../components/Courier/LockerInfo";
 import { ParcelListTable } from "../components/Courier/ParcelList";
 import { RegisterParcelDialog } from "../components/Courier/RegisterForm";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import { ApiError, type Parcel } from "../types/domain";
 
 export function CourierDashboard() {
@@ -35,6 +35,7 @@ export function CourierDashboard() {
 
   // UC1 Registration dialog state
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [registerDialogKey, setRegisterDialogKey] = useState(0);
   const [registerSubmitting, setRegisterSubmitting] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
 
@@ -44,25 +45,23 @@ export function CourierDashboard() {
     null
   );
 
-  const loadDashboardData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [parcelList, lockerList] = await Promise.all([
-        courierApi.listParcels(),
-        courierApi.listLockers(),
-      ]);
-      setParcels(parcelList);
-      setStations(lockerList);
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : "Failed to load courier dashboard data.";
-      setFeedback({ severity: "error", message: msg });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadDashboardData = useCallback(
+    () =>
+      Promise.all([courierApi.listParcels(), courierApi.listLockers()])
+        .then(([parcelList, lockerList]) => {
+          setParcels(parcelList);
+          setStations(lockerList);
+        })
+        .catch((err) => {
+          const msg =
+            err instanceof ApiError
+              ? err.message
+              : "Failed to load courier dashboard data.";
+          setFeedback({ severity: "error", message: msg });
+        })
+        .finally(() => setLoading(false)),
+    []
+  );
 
   useEffect(() => {
     loadDashboardData();
@@ -83,6 +82,7 @@ export function CourierDashboard() {
         severity: "success",
         message: `Parcel ${created.trackingNumber} registered (Terminal ID: ${created.parcelId}).`,
       });
+      setLoading(true);
       await loadDashboardData();
     } catch (err) {
       setRegisterError(
@@ -102,6 +102,7 @@ export function CourierDashboard() {
       severity: "success",
       message: `Parcel ${parcelId} assigned to Compartment #${compartmentNumber}. Ready for terminal drop-off.`,
     });
+    setLoading(true);
     await loadDashboardData();
   };
 
@@ -124,6 +125,7 @@ export function CourierDashboard() {
           size="large"
           onClick={() => {
             setRegisterError(null);
+            setRegisterDialogKey((key) => key + 1);
             setRegisterOpen(true);
           }}
           sx={styles.registerCtaBtn}
@@ -155,6 +157,7 @@ export function CourierDashboard() {
       />
 
       <RegisterParcelDialog
+        key={registerDialogKey}
         open={registerOpen}
         submitting={registerSubmitting}
         error={registerError}
@@ -171,6 +174,7 @@ export function CourierDashboard() {
       />
 
       <LockerInfoDialog
+        key={parcelForLockerInfo?.parcelId ?? "none"}
         parcel={parcelForLockerInfo}
         onClose={() => setParcelForLockerInfo(null)}
       />

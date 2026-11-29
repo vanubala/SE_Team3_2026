@@ -13,7 +13,7 @@ import {
   type Theme,
 } from "@mui/material";
 import { LoginForm } from "../components/Auth/LoginForm";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import { ApiError } from "../types/domain";
 
 export function LoginUI() {

@@ -91,12 +91,6 @@ export function RegisterParcelDialog({
     setLocalError(null);
   };
 
-  useEffect(() => {
-    if (open) {
-      resetForm();
-    }
-  }, [open]);
-
   const handleClose = () => {
     if (submitting) return;
     if (document.activeElement instanceof HTMLElement) {
