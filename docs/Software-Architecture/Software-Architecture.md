@@ -61,3 +61,31 @@ For our Smart Parcel Locker System, we propose using a relational SQL database, 
 - **History and reporting:** the database stores current parcel statuses and separate event records (`ParcelEvents`) for tracking and investigation (**FR_03**, **FR_17**). SQL supports queries across these records, such as finding expired pickups (**FR_14**), checking station occupancy (**FR_09**), and inspecting historical parcel or maintenance logs (**FR_17**).
 - **Performance and maintenance:** indexes support frequent searches, such as finding a parcel by tracking number (`trackingNumber`) or listing available compartments at a locker site (`lockerId`), helping meet **NFR_04**. Schema changes are managed through version-controlled migrations, while regular backups and tested restoration procedures support recovery from data loss.
 
+
+## Deployment view
+
+The diagram shows the planned deployment for the five MVP use cases.
+
+![Deployment diagram](Deployment-diagram.png)
+
+PlantUML source code: [Deployment-diagram.puml](Deployment-diagram.puml)
+
+- **Courier or admin computer:** the dashboards of the React frontend run in a normal web browser.
+- **Locker station:** each station has a door controller and a kiosk browser that runs the same React frontend and opens the terminal page. The kiosk sends its requests to the backend. To unlock a door, the backend sends the command to the door controller, and the door controller reports when the door is closed (see [SD-Pickup](../Requirements-Modeling/Behavior%20modelling/SD-Pickup.png)).
+- **Backend server:** Uvicorn runs the backend, one FastAPI program split into modules (a modular monolith): the controllers, services and repositories for login and the five use cases, and the Notification Gateway.
+- **Database server:** PostgreSQL 16. Only the backend connects to it.
+- **Twilio and SendGrid:** the Notification Gateway sends the pickup code by SMS through the Twilio API or by email through the SendGrid API, depending on the recipient's contact. Both are HTTPS calls with an API key.
+
+| Use case | Path |
+|---|---|
+| UC1 Register a parcel, UC2 Assign a compartment | courier computer → backend server → database server |
+| UC3 Deposit a parcel | kiosk browser → backend server → door controller, database server, Twilio or SendGrid |
+| UC4 Collect a parcel | kiosk browser → backend server → door controller, database server |
+| UC5 Monitor and manage lockers | admin computer → backend server → database server |
+
+In the MVP demo everything runs on one laptop over plain HTTP. The terminal is the `/terminal` page in a normal browser, the door and its sensors are simulated (the Close Door button reports the door as closed), and notifications are printed to the backend console.
+
+### Deployment trade-offs
+- **Availability vs. Simplicity:** one backend server and one database server are easy to run. If either of them is down, no station can deposit or collect a parcel. For 99.5% uptime (NFR_06, Release 1) both would need a second instance.
+- **No message broker:** after a deposit is saved, the `ParcelDeposited` event is handled in the same process as a background task, so there is one system less to run. A notification that has not been sent yet is lost if the backend restarts. The recipient then does not get the pickup code, and the parcel stays in the locker.
+- **Stations need the network:** until Release N, a station without network cannot open its doors. From Release N it keeps the active pickup codes locally (NFR_08). Each station connects only to the backend server, so a broken station does not affect the others (NFR_07, Release 1).
