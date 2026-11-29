@@ -23,10 +23,8 @@ from app.db.session import make_engine
 from app.errors import register_error_handlers
 from app.repositories.deposit_repository import SQLAlchemyDepositRepository
 from app.repositories.locker_repository import LockerRepository
-from app.schemas.deposit import TerminalContext
 from app.security.passwords import hash_password
 from app.security.pickup_codes import PickupCodeHasher, PickupCodeIssuer, PickupSessionTokens
-from app.security.terminal_auth import TerminalTokenService
 from app.security.tokens import TokenService
 from app.services.deposit_service import DepositService
 from app.services.hardware import ConsoleDoorGateway
@@ -48,18 +46,14 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
     app = FastAPI(title='Smart Parcel Locker MVP', lifespan=lifespan)
     app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     app.state.tokens = TokenService(settings)
-    # Namespace of the hashed parcel IDs (FR_03). Without PARCEL_ID_NAMESPACE a random one is used.
     app.state.parcel_id_namespace = settings.parcel_id_namespace or uuid4()
     app.state.dummy_hash = hash_password(token_urlsafe(32))
-    # Without PICKUP_CODE_SECRET the pickup/deposit routes answer 503 instead of
-    # silently hashing with a key that the other slice does not share.
     app.state.pickup_codes = (
         PickupCodeHasher(settings.pickup_code_secret)
         if settings.pickup_code_secret is not None
         else None
     )
     app.state.pickup_sessions = PickupSessionTokens(settings)
-    app.state.terminal_tokens = TerminalTokenService(settings)
 
     app.add_middleware(
         CORSMiddleware,
@@ -96,19 +90,6 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
             pickup_code_model=PickupCode,
         )
         return DepositService(deposit_repo, issuer, ConsoleDoorGateway())
-
-    async def require_locker_terminal(request: Request) -> TerminalContext:
-        header_locker = request.headers.get('X-Locker-Id')
-        if header_locker:
-            return TerminalContext(locker_id=header_locker)
-        body = await request.json()
-        locker_id = body.get('lockerId')
-        if not locker_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail='Missing lockerId',
-            )
-        return TerminalContext(locker_id=str(locker_id))
 
     def get_notification_service() -> NotificationService:
         return notification_service
