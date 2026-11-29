@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Box,
   MenuItem,
@@ -11,12 +11,12 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import type { TerminalStation } from "../../api/terminalApi";
+import { terminalApi, type TerminalStation } from "../../api/terminalApi";
 
 export type KioskLanguage = "FR" | "EN" | "DE" | "LU";
 
 interface KioskHeaderProps {
-  stationName: string;
+  stationName?: string;
   stations?: TerminalStation[];
   selectedLockerId?: string;
   onSelectLocker?: (lockerId: string) => void;
@@ -26,21 +26,54 @@ const LANGUAGES: KioskLanguage[] = ["FR", "EN", "DE", "LU"];
 
 export function KioskHeader({
   stationName,
-  stations = [],
+  stations: externalStations,
   selectedLockerId = "",
   onSelectLocker,
 }: KioskHeaderProps) {
   const [lang, setLang] = useState<KioskLanguage>("EN");
+  const [fetchedStations, setFetchedStations] = useState<TerminalStation[]>([]);
+  const [internalLockerId, setInternalLockerId] = useState<string>("");
 
-  const canSwitchStation =
-    stations.length > 1 && typeof onSelectLocker === "function";
+  const stations =
+    externalStations && externalStations.length > 0
+      ? externalStations
+      : fetchedStations;
 
-  const activeStationId = stations.some((s) => s.lockerId === selectedLockerId)
-    ? selectedLockerId
-    : stations[0]?.lockerId ?? "";
+  useEffect(() => {
+    if (externalStations && externalStations.length > 0) return;
+
+    let active = true;
+    terminalApi
+      .listLockers()
+      .then((list) => {
+        if (!active || list.length === 0) return;
+        setFetchedStations(list);
+        const initialId = list.some((s) => s.lockerId === selectedLockerId)
+          ? selectedLockerId
+          : list[0].lockerId;
+        setInternalLockerId(initialId);
+        if (!selectedLockerId && onSelectLocker) {
+          onSelectLocker(initialId);
+        }
+      })
+      .catch(() => {
+        // Leave stations empty if backend is unreachable
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [externalStations, selectedLockerId, onSelectLocker]);
+
+  const currentId = selectedLockerId || internalLockerId;
+  const activeStationId = stations.some((s) => s.lockerId === currentId)
+    ? currentId
+    : (stations[0]?.lockerId ?? "");
 
   const handleStationChange = (event: SelectChangeEvent<string>) => {
-    onSelectLocker?.(event.target.value);
+    const nextId = event.target.value;
+    setInternalLockerId(nextId);
+    onSelectLocker?.(nextId);
   };
 
   return (
@@ -50,27 +83,27 @@ export function KioskHeader({
           SMART LOCKER TERMINAL
         </Typography>
 
-        {canSwitchStation ? (
-          <Select
-            size="small"
-            variant="standard"
-            disableUnderline
-            value={activeStationId}
-            onChange={handleStationChange}
-            aria-label="Locker station selector"
-            sx={styles.stationSelect}
-          >
-            {stations.map((station) => (
+        <Select
+          size="small"
+          displayEmpty
+          value={activeStationId}
+          disabled={stations.length === 0}
+          onChange={handleStationChange}
+          aria-label="Locker station selector"
+          sx={styles.stationSelect}
+        >
+          {stations.length === 0 ? (
+            <MenuItem value="" disabled>
+              {stationName || "Loading stations..."}
+            </MenuItem>
+          ) : (
+            stations.map((station) => (
               <MenuItem key={station.lockerId} value={station.lockerId}>
                 {station.name}
               </MenuItem>
-            ))}
-          </Select>
-        ) : (
-          <Typography variant="subtitle1" sx={styles.stationName}>
-            {stationName}
-          </Typography>
-        )}
+            ))
+          )}
+        </Select>
       </Box>
 
       <Stack direction="row" spacing={1.5} sx={styles.rightControls}>
@@ -115,17 +148,17 @@ const styles: Record<string, SxProps<Theme>> = {
     color: "primary.main",
     letterSpacing: 1,
   },
-  stationName: {
-    fontWeight: 700,
-    color: "text.primary",
-  },
   stationSelect: {
+    mt: 0.5,
+    minWidth: 240,
     fontWeight: 700,
-    fontSize: "1rem",
+    fontSize: "0.95rem",
     color: "text.primary",
+    bgcolor: "#F8FAFC",
+    borderRadius: 1.5,
     "& .MuiSelect-select": {
-      py: 0.25,
-      pr: 3,
+      py: 0.75,
+      px: 1.5,
     },
   },
   rightControls: {

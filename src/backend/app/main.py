@@ -79,7 +79,6 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
             yield session
 
     def get_deposit_service(
-        request: Request,
         session: Session = Depends(get_db_session),
     ) -> DepositService:
         if settings.pickup_code_secret is None:
@@ -122,7 +121,6 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
     app.include_router(
         DepositController(
             get_deposit_service,
-            require_locker_terminal,
             get_notification_service,
         ).router
     )

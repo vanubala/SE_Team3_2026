@@ -18,9 +18,6 @@ export interface TerminalStation {
 function buildHeaders(extraHeaders?: Record<string, string>): HeadersInit {
   return {
     "Content-Type": "application/json",
-    ...(env.terminalToken
-      ? { Authorization: `Bearer ${env.terminalToken}` }
-      : {}),
     ...extraHeaders,
   };
 }
@@ -29,7 +26,11 @@ async function handleResponse<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    const msg = data.message || "Terminal operation failed.";
+    const msg =
+      (typeof data.message === "string" && data.message) ||
+      (typeof data.detail === "string" && data.detail) ||
+      "Terminal operation failed.";
+
     if (res.status === 401) {
       throw new TerminalApiError(msg, "INVALID_CODE", {
         remainingAttempts: data.remainingAttempts,
@@ -84,8 +85,8 @@ async function postJson<T>(
 }
 
 export const terminalApi = {
-  // Fetch all stations for the terminal selector
-  listLockers: () => getJson<TerminalStation[]>("/lockers"),
+  // Fetch all stations for the terminal selector (no auth required)
+  listLockers: () => getJson<TerminalStation[]>("/terminal/lockers"),
 
   // UC3: Courier Drop-Off
   unlockForDeposit: (lockerId: string, parcelId: string) =>

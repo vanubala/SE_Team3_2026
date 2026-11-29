@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
 import {
   Alert,
@@ -10,31 +10,79 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
+import { terminalApi, type TerminalStation } from "../../api/terminalApi";
 import { KioskHeader } from "./KioskHeader";
 
 export interface TerminalOutletContext {
   lockerId: string;
+  stations: TerminalStation[];
   setFeedback: (
     fb: { severity: "success" | "error" | "warning"; message: string } | null
   ) => void;
 }
 
-const STATION = {
-  id: import.meta.env.VITE_LOCKER_ID || "84a16ee9-4133-4b14-b5ee-8d9e2256d6aa",
+const FALLBACK_STATION: TerminalStation = {
+  lockerId:
+    import.meta.env.VITE_LOCKER_ID || "84a16ee9-4133-4b14-b5ee-8d9e2256d6aa",
   name: import.meta.env.VITE_LOCKER_NAME || "Maison du Savoir — Belval Campus",
+  address: "2 Place de l'Université, 4365 Esch-sur-Alzette",
+  openingHours: "24/7",
+  operationalStatus: "ONLINE",
 };
 
 export function TerminalLayout() {
+  const [stations, setStations] = useState<TerminalStation[]>([]);
+  const [selectedLockerId, setSelectedLockerId] = useState<string>(
+    FALLBACK_STATION.lockerId
+  );
   const [feedback, setFeedback] = useState<{
     severity: "success" | "error" | "warning";
     message: string;
   } | null>(null);
 
+  useEffect(() => {
+    let active = true;
+
+    terminalApi
+      .listLockers()
+      .then((list) => {
+        if (!active || list.length === 0) return;
+        setStations(list);
+        setSelectedLockerId((prev) =>
+          list.some((s) => s.lockerId === prev) ? prev : list[0].lockerId
+        );
+      })
+      .catch(() => {
+        // Keep fallback station if backend is unreachable
+        if (!active) return;
+        setStations([FALLBACK_STATION]);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const activeStation =
+    stations.find((s) => s.lockerId === selectedLockerId) ??
+    stations[0] ??
+    FALLBACK_STATION;
+
+  const handleSelectLocker = (nextLockerId: string) => {
+    setSelectedLockerId(nextLockerId);
+    setFeedback(null);
+  };
+
   return (
     <Box sx={styles.pageWrapper}>
       <Container maxWidth="md">
         <Paper elevation={2} sx={styles.kioskFrame}>
-          <KioskHeader stationName={STATION.name} />
+          <KioskHeader
+            stationName={activeStation.name}
+            stations={stations}
+            selectedLockerId={activeStation.lockerId}
+            onSelectLocker={handleSelectLocker}
+          />
 
           <Box sx={styles.screenArea}>
             {feedback && (
@@ -46,7 +94,8 @@ export function TerminalLayout() {
             <Outlet
               context={
                 {
-                  lockerId: STATION.id,
+                  lockerId: activeStation.lockerId,
+                  stations,
                   setFeedback,
                 } satisfies TerminalOutletContext
               }

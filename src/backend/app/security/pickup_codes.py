@@ -16,8 +16,10 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
+
 import jwt
 from pydantic import SecretStr
+
 from app.config import Settings
 from app.schemas.deposit import IssuedPickupCode
 
@@ -51,25 +53,46 @@ class PickupSessionTokens:
 
     def issue(self, session: PickupSession, now: datetime | None = None) -> str:
         now = now or datetime.now(timezone.utc)
-        return jwt.encode({'sub': str(session.parcel_id), 'cmp': str(session.compartment_id),
-                           'lkr': str(session.locker_id), 'iss': self._issuer,
-                           'aud': _SESSION_AUDIENCE, 'iat': now, 'exp': now + PICKUP_SESSION_TTL},
-                          self._secret, algorithm='HS256')
+        return jwt.encode(
+            {
+                'sub': str(session.parcel_id),
+                'cmp': str(session.compartment_id),
+                'lkr': str(session.locker_id),
+                'iss': self._issuer,
+                'aud': _SESSION_AUDIENCE,
+                'iat': now,
+                'exp': now + PICKUP_SESSION_TTL,
+            },
+            self._secret,
+            algorithm='HS256',
+        )
 
     def verify(self, token: str) -> PickupSession:
         try:
-            claims = jwt.decode(token, self._secret, algorithms=['HS256'], issuer=self._issuer,
-                                audience=_SESSION_AUDIENCE,
-                                options={'require': ['sub', 'cmp', 'lkr', 'iss', 'aud', 'iat', 'exp']})
+            claims = jwt.decode(
+                token,
+                self._secret,
+                algorithms=['HS256'],
+                issuer=self._issuer,
+                audience=_SESSION_AUDIENCE,
+                options={'require': ['sub', 'cmp', 'lkr', 'iss', 'aud', 'iat', 'exp']},
+            )
             return PickupSession(UUID(claims['sub']), UUID(claims['cmp']), UUID(claims['lkr']))
         except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError) as exc:
             raise InvalidPickupSession() from exc
 
+
 class PickupCodeIssuer:
     """Create a six-digit PIN and a keyed hash suitable for storage."""
 
-    def __init__(self, secret: str | bytes) -> None:
-        secret_bytes = secret.encode("utf-8") if isinstance(secret, str) else secret
+    def __init__(self, secret: SecretStr | str | bytes) -> None:
+        if isinstance(secret, SecretStr):
+            secret_bytes = secret.get_secret_value().encode("utf-8")
+        elif isinstance(secret, str):
+            secret_bytes = secret.encode("utf-8")
+        else:
+            secret_bytes = secret
+
         if len(secret_bytes) < 32:
             raise ValueError("pickup-code secret must be at least 32 bytes")
         self._secret = secret_bytes

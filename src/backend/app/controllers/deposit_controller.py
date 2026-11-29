@@ -1,9 +1,13 @@
 """HTTP controller for UC3 physical terminal deposit endpoints."""
 from collections.abc import Callable
-from collections.abc import Callable
+from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.db.session import get_db
+from app.db.models import Locker
 from app.schemas.deposit import (
     DepositConfirmationRequest,
     DepositConfirmationResponse,
@@ -28,23 +32,39 @@ class DepositController:
     def __init__(
         self,
         get_deposit_service: Callable[..., DepositService],
-        require_locker_terminal: Callable[..., TerminalContext],
         get_notification_service: Callable[..., NotificationService],
     ) -> None:
         self.router = APIRouter(
-            prefix="/api/terminal/deposit", tags=["UC3 parcel deposit"]
+            prefix="/api/terminal", tags=["UC3 parcel deposit"]
         )
 
+        @self.router.get(
+            "/lockers",
+            status_code=status.HTTP_200_OK,
+        )
+        def list_terminal_lockers(db: Session = Depends(get_db)) -> list[dict]:
+            lockers = db.execute(select(Locker).order_by(Locker.name)).scalars().all()
+            return [
+                {
+                    "lockerId": str(locker.locker_id),
+                    "name": locker.name,
+                    "address": locker.address,
+                    "openingHours": locker.opening_hours,
+                    "operationalStatus": locker.operational_status,
+                }
+                for locker in lockers
+            ]
+
         @self.router.post(
-            "/unlock",
+            "/deposit/unlock",
             response_model=DepositUnlockResponse,
             status_code=status.HTTP_200_OK,
         )
         def request_unlock(
             payload: DepositUnlockRequest,
             deposit_service: DepositService = Depends(get_deposit_service),
-            terminal: TerminalContext = Depends(require_locker_terminal),
         ) -> DepositUnlockResponse:
+            terminal = TerminalContext(locker_id=payload.locker_id)
             try:
                 return deposit_service.request_unlock(payload, terminal)
             except ParcelNotFound as exc:
@@ -57,19 +77,26 @@ class DepositController:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
 
         @self.router.post(
-            "/confirm",
+            "/deposit/confirm",
             response_model=DepositConfirmationResponse,
             status_code=status.HTTP_200_OK,
         )
         def confirm_deposit(
             payload: DepositConfirmationRequest,
             background_tasks: BackgroundTasks,
+            x_locker_id: UUID | None = Header(default=None, alias="X-Locker-Id"),
             deposit_service: DepositService = Depends(get_deposit_service),
             notification_service: NotificationService = Depends(
                 get_notification_service
             ),
-            terminal: TerminalContext = Depends(require_locker_terminal),
         ) -> DepositConfirmationResponse:
+            locker_id = getattr(payload, "locker_id", None) or x_locker_id
+            if locker_id is None:
+                raise HTTPException(
+                    status_code=400, detail="Missing X-Locker-Id header."
+                )
+            terminal = TerminalContext(locker_id=locker_id)
+
             try:
                 outcome = deposit_service.confirm_deposit(payload, terminal)
             except ParcelNotFound as exc:
