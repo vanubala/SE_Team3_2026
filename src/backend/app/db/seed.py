@@ -1,8 +1,14 @@
+"""Explicitly opt in to inserting synthetic demo data; safe to rerun."""
+import argparse
 import os
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid5
+
+from dotenv import load_dotenv
+from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+
 from app.db.models import (
     Compartment,
     CompartmentStatus,
@@ -25,32 +31,28 @@ def demo_id(label: str) -> UUID:
     return uuid5(NAMESPACE, label)
 
 
-def _upsert_compartment(
+def _add_compartment(
     db: Session,
     *,
     compartment_id: UUID,
     locker_id: UUID,
     number: int,
     size: SizeCategory,
-    status: CompartmentStatus,
 ) -> None:
-    comp = db.get(Compartment, compartment_id)
-    if comp is None:
+    """Adds an AVAILABLE compartment unless it exists. An existing compartment keeps its status."""
+    if db.get(Compartment, compartment_id) is None:
         db.add(
             Compartment(
                 compartment_id=compartment_id,
                 locker_id=locker_id,
                 compartment_number=number,
                 size_category=size.value,
-                status=status.value,
+                status=CompartmentStatus.AVAILABLE.value,
             )
         )
-    elif comp.status != status.value:
-        comp.status = status.value
-        comp.version += 1
 
 
-def _upsert_parcel(
+def _add_parcel(
     db: Session,
     *,
     parcel_id: UUID,
@@ -66,9 +68,14 @@ def _upsert_parcel(
     deposited_at: datetime | None = None,
     pickup_deadline: datetime | None = None,
     collected_at: datetime | None = None,
+    compartment_status: CompartmentStatus | None = None,
 ) -> None:
-    parcel = db.get(Parcel, parcel_id)
-    if parcel is None:
+    """Adds the parcel unless it exists. When it is added, its compartment gets compartment_status."""
+    if db.get(Parcel, parcel_id) is None:
+        if compartment_status is not None:
+            compartment = db.get(Compartment, compartment_id)
+            compartment.status = compartment_status.value
+            compartment.version += 1
         db.add(
             Parcel(
                 parcel_id=parcel_id,
@@ -136,31 +143,13 @@ def seed_demo(db: Session, courier_password: str, admin_password: str) -> None:
             )
         db.flush()
         for number, size in enumerate(compartment_sizes, 1):
-            _upsert_compartment(
+            _add_compartment(
                 db,
                 compartment_id=demo_id(f"{label}:{number}"),
                 locker_id=lid,
                 number=number,
                 size=size,
-                status=CompartmentStatus.AVAILABLE,
             )
-
-    _upsert_compartment(
-        db,
-        compartment_id=demo_id("belval:2"),
-        locker_id=demo_id("belval"),
-        number=2,
-        size=SizeCategory.SMALL,
-        status=CompartmentStatus.RESERVED,
-    )
-    _upsert_compartment(
-        db,
-        compartment_id=demo_id("kirchberg:9"),
-        locker_id=demo_id("kirchberg"),
-        number=9,
-        size=SizeCategory.LARGE,
-        status=CompartmentStatus.OCCUPIED,
-    )
     db.flush()
 
     now = datetime.now(timezone.utc)
@@ -168,7 +157,7 @@ def seed_demo(db: Session, courier_password: str, admin_password: str) -> None:
     belval_id = demo_id("belval")
     kirchberg_id = demo_id("kirchberg")
 
-    _upsert_parcel(
+    _add_parcel(
         db,
         parcel_id=demo_id("sample-parcel"),
         tracking_number="DEMO-0001",
@@ -185,7 +174,7 @@ def seed_demo(db: Session, courier_password: str, admin_password: str) -> None:
         collected_at=now - timedelta(hours=2),
     )
 
-    _upsert_parcel(
+    _add_parcel(
         db,
         parcel_id=demo_id("parcel-assigned-1"),
         tracking_number="LU-2026-849201",
@@ -197,11 +186,12 @@ def seed_demo(db: Session, courier_password: str, admin_password: str) -> None:
         recipient_contact="recipient.example@contact.lu",
         notes=None,
         expected_delivery=now + timedelta(days=1),
+        compartment_status=CompartmentStatus.RESERVED,
     )
 
     ready_parcel_id = demo_id("parcel-ready-1")
     pickup_deadline = now + timedelta(days=7)
-    _upsert_parcel(
+    _add_parcel(
         db,
         parcel_id=ready_parcel_id,
         tracking_number="LU-2026-88410",
@@ -215,12 +205,13 @@ def seed_demo(db: Session, courier_password: str, admin_password: str) -> None:
         expected_delivery=now + timedelta(days=1),
         deposited_at=now,
         pickup_deadline=pickup_deadline,
+        compartment_status=CompartmentStatus.OCCUPIED,
     )
     db.flush()
 
     secret = os.getenv("PICKUP_CODE_SECRET")
     if secret and db.scalar(select(PickupCode).where(PickupCode.parcel_id == ready_parcel_id)) is None:
-        hasher = PickupCodeHasher(secret)
+        hasher = PickupCodeHasher(SecretStr(secret))
         db.add(
             PickupCode(
                 parcel_id=ready_parcel_id,
@@ -229,7 +220,7 @@ def seed_demo(db: Session, courier_password: str, admin_password: str) -> None:
             )
         )
 
-    _upsert_parcel(
+    _add_parcel(
         db,
         parcel_id=demo_id("parcel-registered-1"),
         tracking_number="LU-2026-99205",
@@ -243,3 +234,31 @@ def seed_demo(db: Session, courier_password: str, admin_password: str) -> None:
         expected_delivery=now + timedelta(days=1),
     )
     db.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--demo", action="store_true", required=True, help="Confirm synthetic development data only")
+    parser.parse_args()
+    load_dotenv()
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
+
+    url = os.getenv("DATABASE_URL")
+    if not url or make_url(url).get_backend_name() != "postgresql":
+        parser.error("Set DATABASE_URL to your development PostgreSQL database")
+    passwords = [os.getenv("DEMO_COURIER_PASSWORD", ""), os.getenv("DEMO_ADMIN_PASSWORD", "")]
+    if any("replace-with" in p for p in passwords):
+        parser.error("Replace demo password placeholders")
+    engine = create_engine(url, pool_pre_ping=True)
+    try:
+        with Session(engine) as db, db.begin():
+            seed_demo(db, *passwords)
+        print("Demo records present. Accounts: courier@example.test, admin@example.test. "
+              "Existing accounts and states were not reset.")
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    main()
