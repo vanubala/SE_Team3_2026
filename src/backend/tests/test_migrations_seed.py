@@ -29,14 +29,14 @@ def check_migration_and_seed(engine):
         assert set(inspect(conn).get_table_names())==TABLES
     with Session(engine) as db:
         seed_demo(db,'courier-first-password','admin-first-password'); db.commit()
-        assert [db.scalar(select(func.count()).select_from(model)) for model in (User,Locker,Compartment,Parcel,PickupCode)]==[2,2,24,1,0]
+        assert [db.scalar(select(func.count()).select_from(model)) for model in (User,Locker,Compartment,Parcel,PickupCode)]==[2,2,24,4,0]
         courier=db.get(User,demo_id('courier')); original=courier.password_hash
         assert verify_password('courier-first-password', original)
         c=db.get(Compartment,demo_id('belval:1')); c.status='MAINTENANCE'; db.commit()
         seed_demo(db,'courier-other-password','admin-other-password'); db.commit()
         assert db.get(User,demo_id('courier')).password_hash==original
         assert db.get(Compartment,demo_id('belval:1')).status=='MAINTENANCE'
-        assert db.scalar(select(func.count()).select_from(Parcel))==1
+        assert db.scalar(select(func.count()).select_from(Parcel))==4
         # Case-insensitive uniqueness is required by our normalized login lookup.
         db.add(User(name='Duplicate',email='COURIER@EXAMPLE.TEST',password_hash='hash',role='COURIER'))
         with pytest.raises(IntegrityError): db.commit()

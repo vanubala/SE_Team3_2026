@@ -179,10 +179,11 @@ Open `http://localhost:5173` in your browser:
 4. The kiosk unlocks the assigned compartment.
 5. Retrieve the parcel and click on **Close Door**.
    * The parcel status transitions to **`COLLECTED`**, and the compartment returns to **`AVAILABLE`**.
+   * The seeded `READY_FOR_PICKUP` parcel at **Demo Kirchberg Station** can be collected the same way with PIN **`123456`**.
 
 ---
 
 ### Flow 4: Administrator Monitoring & Maintenance
 1. Open `http://localhost:5173/login` and sign in as **Administrator** (`admin@example.test`).
 2. View real-time occupancy metrics (`AVAILABLE`, `RESERVED`, `OCCUPIED`, `MAINTENANCE`) across `Demo Belval Station` and `Demo Kirchberg Station`.
-3. Click an `AVAILABLE` compartment to toggle it to **`MAINTENANCE`** (preventing new courier assignments), and click it again to restore it to **`AVAILABLE`**. *(Compartments currently `RESERVED` or `OCCUPIED` are protected from status overrides until cleared.)*
+3. Click an `AVAILABLE` compartment to toggle it to **`MAINTENANCE`** (preventing new courier assignments), and click it again to restore it to **`AVAILABLE`**. *(A `RESERVED` or `OCCUPIED` compartment can be set to `MAINTENANCE` with a warning, but it can only go back to `AVAILABLE` once its parcel is gone.)*
