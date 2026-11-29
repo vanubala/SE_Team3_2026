@@ -22,7 +22,7 @@ package "Presentation layer (React)" as Presentation {
   LoginUI ..> HttpClient
   CourierDashboard ..> HttpClient
   AdminDashboard ..> HttpClient
-  LockerTerminalUI ..> HttpClient
+
 }
 
 package "FastAPI backend" as Backend {
@@ -76,8 +76,9 @@ package "Notification adapters" as Notifications {
   TwilioSendGridGateway --> SendGrid : email
 }
 
-' Shared UI client and the REST API boundary.
+' Shared dashboard client and direct terminal REST API boundary.
 HttpClient ..> IRestAPI
+LockerTerminalUI ..> IRestAPI
 FastAPIApp ..> RBAC
 FastAPIApp ..> UseCases : routes
 

@@ -102,10 +102,10 @@ The diagram shows how the user interfaces connect to the FastAPI backend, how se
 
 PlantUML source code: [Component-diagram.puml](Component-diagram.puml)
 
-- **Presentation:** Login, courier, admin, and locker-terminal interfaces use the shared HTTP/JWT client.
+- **Presentation:** Login, courier and admin interfaces use the shared HTTP/JWT client. The locker terminal calls the REST API directly, without login.
 - **Authentication:** The authentication service uses `UserRepository` to access user data. JWT/RBAC middleware protects restricted routes.
 - **Data access:** Services use repositories to access PostgreSQL. `DepositRepository` is an interface; the other data access components are repositories.
-- **Locker access:** Both deposit and guest pickup use `CompartmentDoorGateway` to request an unlock. The demo adapter simulates the door; production locker hardware remains an integration point.
+- **Locker access:** Both deposit and guest pickup use `CompartmentDoorGateway` to request an unlock. The demo adapter simulates the door. Production locker hardware remains an integration point.
 - **Notifications:** `NotificationService` handles pickup-code notifications through the `PickupNotificationGateway` interface and the configured SMS or email provider.
 
 | Use case | Component path |
@@ -113,8 +113,8 @@ PlantUML source code: [Component-diagram.puml](Component-diagram.puml)
 | Login | Login UI → shared HTTP/JWT client → FastAPI → authentication service → `UserRepository` → PostgreSQL |
 | UC1 Register parcel | Courier dashboard → shared client → FastAPI → registration service → `ParcelRepository` → PostgreSQL |
 | UC2 Assign compartment | Courier dashboard → shared client → FastAPI → assignment service → `ParcelRepository` / `LockerRepository` → PostgreSQL |
-| UC3 Deposit parcel | `LockerTerminalUI` → shared HTTP/JWT client → FastAPI → deposit service → repositories → PostgreSQL; unlock request → `CompartmentDoorGateway`; notification → `NotificationService` / `PickupNotificationGateway` |
-| UC4 Guest pickup | `LockerTerminalUI` → shared HTTP/JWT client → FastAPI → pickup service → `PickupRepository`; unlock request → `CompartmentDoorGateway` |
+| UC3 Deposit parcel | `LockerTerminalUI` → FastAPI → deposit service → repositories → PostgreSQL; unlock request → `CompartmentDoorGateway`; notification → `NotificationService` / `PickupNotificationGateway` |
+| UC4 Guest pickup | `LockerTerminalUI` → FastAPI → pickup service → `PickupRepository`; unlock request → `CompartmentDoorGateway` |
 | UC5 Locker management | Admin dashboard → shared client → FastAPI → locker-management service → `LockerRepository` → PostgreSQL |
 
 ## Deployment view
