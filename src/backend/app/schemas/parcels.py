@@ -56,6 +56,7 @@ class ParcelSummaryOut(ResponseBody):
     compartment_id: UUID | None = None
     compartment_number: int | None = None
     expected_delivery: UtcDateTime | None
+    notes: str | None = None
 
 
 class CompartmentOut(ResponseBody):
