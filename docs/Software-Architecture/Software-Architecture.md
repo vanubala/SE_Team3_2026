@@ -110,7 +110,7 @@ PlantUML source code: [Component-diagram.puml](Component-diagram.puml)
 
 | Use case | Component path |
 |---|---|
-| Login | Login UI → FastAPI → authentication service → `UserRepository` → PostgreSQL |
+| Login | Login UI → shared clinet → FastAPI → authentication service → `UserRepository` → PostgreSQL |
 | UC1 Register parcel | Courier dashboard → shared client → FastAPI → registration service → `ParcelRepository` → PostgreSQL |
 | UC2 Assign compartment | Courier dashboard → shared client → FastAPI → assignment service → `ParcelRepository` / `LockerRepository` → PostgreSQL |
 | UC3 Deposit parcel | `LockerTerminalUI` → FastAPI → deposit service → repositories → PostgreSQL; unlock request → `CompartmentDoorGateway`; notification → `NotificationService` / `PickupNotificationGateway` |
