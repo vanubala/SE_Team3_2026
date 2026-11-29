@@ -115,9 +115,10 @@ def test_lists_registered_parcels_with_the_agreed_fields(client, belval):
     listed = response.json()[0]
     assert set(listed) == {
         "parcelId", "trackingNumber", "sizeCategory", "status", "preferredLockerId", "lockerId", "lockerName",
-        "compartmentId", "compartmentNumber", "expectedDelivery",
+        "compartmentId", "compartmentNumber", "expectedDelivery", "notes",
     }
     assert listed["expectedDelivery"] == "2099-11-20T14:00:00Z"
+    assert listed["notes"] == "Handle with care"
     # Not assigned yet: the locker shown is the preferred one, and there is no compartment.
     assert (listed["lockerId"], listed["lockerName"]) == (BELVAL, "Belval Plaza Station")
     assert (listed["compartmentId"], listed["compartmentNumber"]) == (None, None)
