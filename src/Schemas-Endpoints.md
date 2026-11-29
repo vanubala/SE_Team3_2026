@@ -181,8 +181,17 @@ Retrieves the courier's registered parcels awaiting compartment assignment.
 
 ### 2.3 Compartment Assignment — UC2 (`AssignmentController`)
 
+#### `GET /api/lockers`
+All locker stations by name, with `lockerId`, `name`, `address`, `openingHours` and `operationalStatus`.
+* **Access:** `COURIER` (`Bearer JWT`)
+
+#### `GET /api/lockers/{lockerId}`
+One locker station, same fields.
+* **Access:** `COURIER` (`Bearer JWT`)
+* **Errors:** `404 Not Found`
+
 #### `GET /api/lockers/{lockerId}/compartments?size=MEDIUM`
-Lists available compartments at a locker station and identifies the smallest fitting recommendation.
+Lists the compartments of a locker station with their status and the smallest available one that fits.
 * **Access:** `COURIER` (`Bearer JWT`)
 * **Response (`200 OK`):**
 ```json
@@ -190,8 +199,8 @@ Lists available compartments at a locker station and identifies the smallest fit
   "lockerId": "loc-belval-01",
   "recommendedCompartmentId": "comp-04",
   "availableCompartments": [
-    { "compartmentId": "comp-04", "compartmentNumber": 4, "sizeCategory": "MEDIUM" },
-    { "compartmentId": "comp-09", "compartmentNumber": 9, "sizeCategory": "LARGE" }
+    { "compartmentId": "comp-04", "compartmentNumber": 4, "sizeCategory": "MEDIUM", "status": "AVAILABLE" },
+    { "compartmentId": "comp-09", "compartmentNumber": 9, "sizeCategory": "LARGE", "status": "AVAILABLE" }
   ]
 }
 ```
@@ -223,9 +232,13 @@ Atomically reserves a compartment (`RESERVED`) and updates the parcel to `ASSIGN
 
 ### 2.4 Physical Terminal Deposit — UC3 (`DepositController`)
 
+#### `GET /api/terminal/lockers`
+All locker stations for the terminal's station picker, same fields as `GET /api/lockers`.
+* **Access:** Public Kiosk Terminal
+
 #### `POST /api/terminal/deposit/unlock`
 Verifies an `ASSIGNED` parcel at the physical kiosk and commands the compartment door to unlock (`< 3s`, `NFR_03`).
-* **Access:** Kiosk Terminal (`Bearer` terminal credential for this locker; Parcel ID verification)
+* **Access:** Kiosk Terminal (Parcel ID verification)
 * **Request Body:**
 ```json
 {
@@ -246,7 +259,8 @@ Verifies an `ASSIGNED` parcel at the physical kiosk and commands the compartment
 
 #### `POST /api/terminal/deposit/confirm`
 Called when the compartment door sensor detects closure; transitions parcel to `READY_FOR_PICKUP`, updates compartment to `OCCUPIED`, sets 7-day deadline, generates single-use PIN, and triggers async recipient notification.
-* **Access:** Kiosk Terminal (`Bearer` terminal credential for this locker)
+* **Access:** Kiosk Terminal
+* **Headers:** `X-Locker-Id: <lockerId>` (required)
 * **Request Body:**
 ```json
 {
@@ -265,6 +279,7 @@ Called when the compartment door sensor detects closure; transitions parcel to `
   "notificationTriggered": true
 }
 ```
+* **Errors:** `400` (no `X-Locker-Id`), `404`, `409` (door open or no parcel detected), `503`
 
 ---
 
@@ -272,7 +287,7 @@ Called when the compartment door sensor detects closure; transitions parcel to `
 
 #### `POST /api/terminal/pickup/verify`
 Validates a guest recipient's 6-digit PIN / QR code at the physical terminal and unlocks the compartment (`NFR_02`, `NFR_03`).
-* **Access:** Kiosk Terminal (`Bearer` terminal credential for this locker); the guest recipient needs no account (Guest-First MVP)
+* **Access:** Public Kiosk Terminal (Guest-First MVP)
 * **Request Body:**
 ```json
 {
@@ -294,15 +309,13 @@ Validates a guest recipient's 6-digit PIN / QR code at the physical terminal and
 * **Errors** (standard envelope plus the extra field shown):
   * `400 Bad Request` — `pickupCode` is not exactly 6 digits, or `lockerId` is not a UUID (not counted as a failed attempt).
   * `401 Unauthorized` — Invalid, expired, already used, or other-station PIN (increments the terminal's `failed_attempts`). Body adds `"remainingAttempts": 3`.
-  * `401 Unauthorized` without `remainingAttempts` — missing or invalid terminal credential.
-  * `403 Forbidden` — the terminal credential belongs to another locker.
   * `404 Not Found` — Unknown `lockerId`.
-  * `503 Service Unavailable` — `PICKUP_CODE_SECRET` is not configured.
+  * `503 Service Unavailable` — `PICKUP_CODE_SECRET` is not configured, or the door could not be unlocked (the PIN stays valid).
   * `423 Locked` — Terminal locked for 15 minutes after 5 consecutive failed attempts (`NFR_02`); returned on the 5th failure and for every attempt, correct or not, until it expires. Body adds `"retryAfterSeconds": 900`; `Retry-After` header is set.
 
 #### `POST /api/terminal/pickup/confirm`
 Finalizes collection once the recipient closes the compartment door; marks parcel `COLLECTED`, invalidates the pickup code, and frees the compartment (`AVAILABLE`).
-* **Access:** Kiosk Terminal (`Bearer` terminal credential for this locker)
+* **Access:** Public Kiosk Terminal
 * **Request Body:**
 ```json
 {
@@ -323,7 +336,7 @@ Finalizes collection once the recipient closes the compartment door; marks parce
 }
 ```
 * Retrying a confirm that already succeeded returns the same `200` body. A compartment that an admin put into `MAINTENANCE` keeps that status.
-* **Errors:** `400` (malformed body), `401` (invalid terminal credential, or a missing, forged, expired or mismatched `pickupSessionToken`, including one issued at another station), `404` (unknown parcel), `409` (door still open, parcel still detected, or parcel not awaiting pickup in this compartment).
+* **Errors:** `400` (malformed body), `401` (a forged, expired or mismatched `pickupSessionToken`), `404` (unknown parcel), `409` (door still open, parcel still detected, or parcel not awaiting pickup in this compartment).
 
 ---
 

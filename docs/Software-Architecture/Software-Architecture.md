@@ -1,4 +1,4 @@
-# Software Architecure
+# Software Architecture
 
 ## The main quality attributes
 
@@ -18,7 +18,7 @@ Usability is essential for a frictionless delivery and pickup experience. In the
 ### Trade-offs : 
 * **Security vs. Usability :**
   * Requiring recipients to complete multi-factor login slows down physical parcel pickup, whereas completely unauthenticated terminal access risks unauthorized compartment openings.
-  * In the MVP, we maximize usability by allowing guest recipients to collect parcels in two steps without creating an account, using a single-use PIN or QR code (**FR_02**). To preserve security (**NFR_02**), pickup codes are generated with high entropy, invalidated upon door closure, and protected by a strict lockout after repeated failed attemps.
+  * In the MVP, we maximize usability by allowing guest recipients to collect parcels in two steps without creating an account, using a single-use PIN or QR code (**FR_01**). To preserve security (**NFR_02**), pickup codes are generated with high entropy, invalidated upon door closure, and protected by a strict lockout after repeated failed attempts.
 
 * **Performance vs. Decoupling :**
   * Physical door-unlock and deposit confirmations must feel instantaneous (**NFR_03**), while external SMS/email providers introduce unpredictable network latency and occasional outages.
@@ -27,7 +27,7 @@ Usability is essential for a frictionless delivery and pickup experience. In the
 
 ## Software Architecture
 To satisfy our stakeholders' top three quality attributes (see above) while fitting the constraints of a 6-people team, our Smart Parcel Locker System adopts a hybrid architectural style : a Layered Client-Server Architecture with Event-Driven Elements : 
-- Client-Server (Overall System): multiple clients (Courier Dashboard, Recipient Portal, Admin View and Physical Locker) communicate over HTTPS/REST API with a shared backend server and database. They need real-time access to compartment availabity and parcel status, but they shoudn't have access to the database directly.
+- Client-Server (Overall System): multiple clients (Courier Dashboard, Recipient Portal, Admin View and Physical Locker) communicate over HTTPS/REST API with a shared backend server and database. They need real-time access to compartment availability and parcel status, but they shouldn't have access to the database directly.
     * All sensitive data stays protected behind the API boundary
     * Prevents race conditions : e.g. two parcels assigned to the same compartment simultaneously.
 - Layered Architecture (Internal Backend ) : Backend is organised into four strict top-down layer : Presentation (Role-specific UIs), Application (Controllers), Business (Service) and Data Access (Repositories)
@@ -40,6 +40,16 @@ To satisfy our stakeholders' top three quality attributes (see above) while fitt
     * Offloading external SMS/email API calls prevents network delays from freezing the kiosk screen during physical drop-offs
     * If the external SMS/email provider is temporarily down, the parcel deposit still succeeds in the database and the notification retries independently.
 
+## Architecture views (4+1)
+
+| View | Where |
+|---|---|
+| Scenarios | [Use case descriptions](../Requirements-Modeling/Use-case%20models/descriptions.md) |
+| Logical | [Class diagram](../Requirements-Modeling/Domain%20modelling/Class-diagram.md) |
+| Process | Sequence diagrams [SD-Register](../Requirements-Modeling/Behavior%20modelling/SD-Register.png), [SD-Assign](../Requirements-Modeling/Behavior%20modelling/SD-Assign.png), [SD-Notif](../Requirements-Modeling/Behavior%20modelling/SD-Notif.png), [SD-Pickup](../Requirements-Modeling/Behavior%20modelling/SD-Pickup.png) and [SD-Admin](../Requirements-Modeling/Behavior%20modelling/SD-Admin.png) |
+| Development | [Modular-Design.md](Modular-Design.md) |
+| Physical | [Deployment view](#deployment-view) |
+
 ## Network Communication and Authentication
 Our Smart Parcel Locker System uses HTTPS, REST APIs and JSON to connect the Courier Dashboard, Recipient Portal, Admin View and physical locker terminals to the shared backend:
 - **HTTPS:** clients send requests to the backend over HTTP secured by TLS. TLS encrypts the connection and uses the server’s certificate to verify its identity. This protects credentials, pickup codes and parcel information while travelling over the network, supporting **NFR_01**.
@@ -47,20 +57,42 @@ Our Smart Parcel Locker System uses HTTPS, REST APIs and JSON to connect the Cou
 - **JSON and request processing:** clients exchange data using JSON request and response bodies with the `application/json` content type. A deposit request contains the parcel identifier and the locker station identifier (which maps to the assigned compartment via its `lockerId` foreign key). The backend’s API controller validates this data, calls the appropriate business service, and accesses PostgreSQL through the data access layer. It then returns a JSON response with an HTTP status code indicating the result, following our layered architecture.
 - **Authentication and tokens (JWT):** web users (Couriers and Administrators in the MVP, plus Recipients in Release 1) log in through `POST /api/auth/login` over HTTPS. After validating their credentials, the backend issues a signed JSON Web Token (JWT) containing the user’s identifier and role (**NFR_01**). Clients include this token in the `Authorization: Bearer <token>` header on subsequent requests so the backend can statelessly verify the user without requesting their password again. Tokens have short expiration times and are cleared on logout.
 - **Role-based authorisation:** authentication middleware verifies the JWT signature and identifies the account associated with each request. The backend then checks its roles and the requested resource before allowing the operation (**FR_05**). For example, a courier can register parcels and assign compartments, an administrator can update locker or compartment statuses, and (in Release 1) a recipient can retrieve their own parcel. These checks happen on the server for every protected operation.
-- **Physical locker communication:** each terminal authenticates using its own device credential and exchanges JSON messages with the backend over HTTPS. It reports availability, door events and hardware problems, and receives authorised commands. The courier enters the pre-assigned `Parcel ID` at the assigned locker station to unlock the target compartment (**FR_06**), while guest recipients authenticate their pickup solely using their single-use PIN/QR code (**FR_02**, **NFR_02**). Door commands have unique identifiers so retries do not trigger duplicate actions, and the terminal reports execution results rather than the backend assuming that an accepted command succeeded.
+- **Physical locker communication:** in the design each terminal has its own device credential (a signed token per station, from `app/security/terminal_auth.py`) and exchanges JSON messages with the backend over HTTPS. The MVP terminal is a web page where the station is chosen, so it does not send this credential yet. The terminal reports availability, door events and hardware problems, and receives authorised commands. The courier enters the pre-assigned `Parcel ID` at the assigned locker station to unlock the target compartment (**FR_06**), while guest recipients authenticate their pickup solely using their single-use PIN/QR code (**FR_01**, **NFR_02**). In the design, door commands have unique identifiers so retries do not trigger duplicate actions, and the terminal reports execution results rather than the backend assuming that an accepted command succeeded.
 - **Event-driven communication:** after a deposit is confirmed and saved, the backend produces an event for the Notification Gateway, which contacts the SMS/email provider to send the recipient's pickup code and locker details (**FR_07**). This keeps notification delivery separate from the synchronous deposit request (**NFR_03**). Dashboards can retrieve updates through REST polling; if immediate updates are needed, server-sent events can push status changes over a persistent HTTPS connection.
-- **Errors and network failures:** clients interpret HTTP status codes and JSON error responses, such as 401 for invalid or expired JWTs/pickup codes, 403 for insufficient role permissions, 409 for compartment assignment conflicts, and 429 when a terminal is temporarily locked out after 5 failed PIN attempts (**NFR_02**). Timeouts, controlled retries and duplicate protection handle interrupted connections so a client losing connectivity after the backend has already processed an operation does not cause inconsistent state.
+- **Errors and network failures:** clients interpret HTTP status codes and JSON error responses, such as 401 for invalid or expired JWTs/pickup codes, 403 for insufficient role permissions, 409 for compartment assignment conflicts, and 423 when a terminal is temporarily locked out after 5 failed PIN attempts (**NFR_02**). Timeouts, controlled retries and duplicate protection handle interrupted connections so a client losing connectivity after the backend has already processed an operation does not cause inconsistent state.
 
 ## Database
 For our Smart Parcel Locker System, we propose using a relational SQL database, managed by PostgreSQL:
 - **Database Management System (DBMS):** PostgreSQL stores and retrieves our data, executes SQL queries, enforces constraints, handles transactions and controls database permissions. Its support for related data and reliable concurrent updates makes it suitable for managing parcels and compartment allocations.
-- **Data organisation and relationships:** our system contains related entities such as users, roles, parcels, couriers, locker sites and compartments. Each locker site (`Lockers`) is composed of multiple compartments (`Compartments`), modelled via a `lockerId` foreign key on each compartment so a parcel is assigned to a specific compartment belonging to a locker station. Primary and foreign keys represent these relationships, while constraints prevent invalid references.
+- **Data organisation and relationships:** our system contains related entities such as users, parcels, lockers, compartments, pickup codes and terminal lockouts. Each locker site (`Lockers`) is composed of multiple compartments (`Compartments`), modelled via a `lockerId` foreign key on each compartment so a parcel is assigned to a specific compartment belonging to a locker station. Primary and foreign keys represent these relationships, while constraints prevent invalid references.
 - **Access from code:** the backend connects to PostgreSQL through a database driver. Following our layered architecture, business services call a data access layer (repositories) containing parameterised SQL queries or ORM operations. This separates database access from API handling and business rules. Parameterised queries help prevent SQL injection, database credentials are kept outside version control, and a connection pool allows connections to be reused efficiently.
-- **Roles and access control:** users are connected to roles through a `user_roles` table (or role attribute) supporting our system roles (`Courier`, `Administrator`, and `Recipient` in Release 1) (**FR_05**). The backend checks these roles and parcel ownership or courier assignment before granting access. Clients communicate through the API rather than accessing the database directly. PostgreSQL permissions also restrict what the backend’s database account can do.
-- **Transactions and concurrency:** multiple couriers may try to reserve a compartment simultaneously. Transactions, constraints and appropriate row-level locking ensure that only one active allocation succeeds for a given compartment (**NFR_08**). Reserving a compartment and assigning the parcel must succeed or fail together so that the database remains consistent.
-- **History and reporting:** the database stores current parcel statuses and separate event records (`ParcelEvents`) for tracking and investigation (**FR_03**, **FR_17**). SQL supports queries across these records, such as finding expired pickups (**FR_14**), checking station occupancy (**FR_09**), and inspecting historical parcel or maintenance logs (**FR_17**).
-- **Performance and maintenance:** indexes support frequent searches, such as finding a parcel by tracking number (`trackingNumber`) or listing available compartments at a locker site (`lockerId`), helping meet **NFR_04**. Schema changes are managed through version-controlled migrations, while regular backups and tested restoration procedures support recovery from data loss.
+- **Roles and access control:** each user has a `role` column with our system roles (`COURIER` and `ADMIN`, and `RECIPIENT` in Release 1) (**FR_05**). The backend checks these roles and parcel ownership or courier assignment before granting access. Clients communicate through the API rather than accessing the database directly. PostgreSQL permissions also restrict what the backend’s database account can do.
+- **Transactions and concurrency:** multiple couriers may try to reserve a compartment simultaneously. Transactions, constraints and appropriate row-level locking ensure that only one active allocation succeeds for a given compartment (**NFR_04**). Reserving a compartment and assigning the parcel must succeed or fail together so that the database remains consistent.
+- **History and reporting:** the database stores the current status of each parcel, the time of each step (`registered_at`, `deposited_at`, `collected_at`) and the pickup deadline. SQL supports queries across these records, such as checking station occupancy (**FR_09**) and finding expired pickups (**FR_14**, Release 1). A separate log of parcel and maintenance events (**FR_17**) is planned for Release N.
+- **Performance and maintenance:** indexes support frequent searches, such as finding a parcel by tracking number (`trackingNumber`) or listing available compartments at a locker site (`lockerId`), helping meet **NFR_05**. Schema changes are managed through version-controlled migrations, while regular backups and tested restoration procedures support recovery from data loss.
 
+
+## Design decisions
+
+### Cohesion
+- Each use case is one module with its own controller and service, for example `RegistrationController` and `RegistrationService` for UC1 (see [Modular-Design.md](Modular-Design.md)).
+- In each module the controller turns HTTP requests into service calls and errors into status codes. The service holds the rules of the use case, for example the smallest fitting compartment in `AssignmentService` or the lockout in `PickupService`. The repository only reads and writes the database.
+
+### Coupling
+- The frontend and the backend share only the REST API in [Schemas-Endpoints.md](../../src/Schemas-Endpoints.md).
+- Only the repositories use the database.
+- The use case modules do not call each other's services. The one exception is the station list of the terminal, which uses `AssignmentService.list_lockers()`.
+- The modules share the database models, the role checks in `app/security/dependencies.py` and some repositories such as `LockerRepository`.
+- The only message between modules is the `ParcelDeposited` event that deposit sends to the Notification Gateway.
+- Deposit and pickup also store a pickup code the same way, as an HMAC of the PIN with `PICKUP_CODE_SECRET` (see [CONTRACTS.md](../../src/backend/docs/CONTRACTS.md)).
+
+### Interfaces
+- Where an implementation is expected to change, the service depends on a small Python interface and gets the implementation in its constructor: `CompartmentDoorGateway` (a log message in the MVP, door hardware later), `PickupNotificationGateway` (console or Twilio and SendGrid, chosen with `PICKUP_NOTIFICATION_PROVIDER`) and `DepositRepository`.
+- The tests pass in fake implementations, for example a door that cannot be unlocked in `tests/test_pickup.py`.
+
+### Design trade-offs
+- **One shared database:** one schema and one chain of migrations keep transactions simple. Reserving a compartment and assigning the parcel happen in one transaction (**NFR_04**). All modules depend on the same tables, so a change to the schema or the demo data can break the tests of another module.
+- **Modular monolith instead of services:** one program is easy to run and test for a team of six. The modules cannot be deployed or scaled on their own (see the deployment trade-offs below).
 
 ## Deployment view
 
