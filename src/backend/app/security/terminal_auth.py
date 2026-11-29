@@ -3,9 +3,8 @@
 Each physical terminal holds a long-lived signed token bound to its locker
 station and sends it as ``Authorization: Bearer <token>``. The token uses its
 own audience, so it is never accepted as a staff JWT, and a staff JWT is never
-accepted here. ``require_locker_terminal`` is the dependency the deposit (UC3)
-and pickup (UC4) routers share; it returns an object with ``locker_id: str``,
-matching UC3's ``TerminalContext``.
+accepted here. ``require_locker_terminal`` checks the token and returns an object
+with ``locker_id: str``, matching UC3's ``TerminalContext``. No MVP route uses it.
 
 Issue a token for a station (development):
     python -m app.security.terminal_auth <locker_id>

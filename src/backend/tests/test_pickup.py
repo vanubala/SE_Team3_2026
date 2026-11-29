@@ -1,4 +1,5 @@
 """Requirement oracles for UC4 guest pickup: FR_01, FR_08, NFR_02, NFR_03; Schemas-Endpoints §2.5."""
+import logging
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 import pytest
@@ -13,6 +14,7 @@ from app.repositories.pickup_repository import PickupRepository
 from app.security.pickup_codes import PickupCodeHasher, PickupSession, PickupSessionTokens
 from app.security.terminal_auth import TerminalTokenService
 from app.services import pickup_service
+from app.services.hardware import ConsoleDoorGateway
 
 SECRET = 'test-only-' + 'p' * 40
 PICKUP_SECRET = 'test-only-pickup-' + 'k' * 40
@@ -111,6 +113,45 @@ def test_full_pickup_flow(client, engine, world):
     assert verify(client, world['locker']).status_code == 401
 
 
+def test_only_a_valid_code_unlocks_the_compartment(client, world, caplog):
+    with caplog.at_level(logging.INFO, logger='app.services.hardware'):
+        assert verify(client, world['locker'], code='000000').status_code == 401
+        assert 'UNLOCK' not in caplog.text
+        assert verify(client, world['locker']).status_code == 200
+    assert f"UNLOCK locker={world['locker']} compartment={world['compartment']}" in caplog.text
+
+
+class BrokenDoor:
+    def unlock_compartment(self, *, locker_id, compartment_id):
+        raise OSError('door controller offline')
+
+
+def use_broken_door(client):
+    from fastapi import Request, Depends
+    from app.db.session import get_db
+    from app.controllers.pickup_controller import get_pickup_service
+
+    def service(request: Request, db: Session = Depends(get_db)):
+        return pickup_service.PickupService(PickupRepository(db), request.app.state.pickup_codes,
+                                            request.app.state.pickup_sessions, BrokenDoor())
+    client.app.dependency_overrides[get_pickup_service] = service
+
+
+def test_code_stays_valid_when_the_door_cannot_be_unlocked(client, world):
+    use_broken_door(client)
+    r = verify(client, world['locker'])
+    assert r.status_code == 503 and r.headers['cache-control'] == 'no-store'
+    client.app.dependency_overrides.clear()
+    assert verify(client, world['locker']).status_code == 200
+
+
+def test_failed_attempts_are_reset_before_the_door_is_unlocked(client, engine, world):
+    assert verify(client, world['locker'], OTHER_CODE).status_code == 401
+    use_broken_door(client)
+    assert verify(client, world['locker']).status_code == 503
+    assert load(engine, TerminalLockout, world['locker']).failed_attempts == 0
+
+
 def test_code_is_valid_only_at_its_own_station(client, world):
     r = verify(client, world['other_locker'])
     assert r.status_code == 401 and r.json()['remainingAttempts'] == 4
@@ -150,7 +191,7 @@ def use_clock(client, clock):
 
     def service(request: Request, db: Session = Depends(get_db)):
         return pickup_service.PickupService(PickupRepository(db), request.app.state.pickup_codes,
-                                            request.app.state.pickup_sessions, clock=clock)
+                                            request.app.state.pickup_sessions, ConsoleDoorGateway(), clock=clock)
     client.app.dependency_overrides[get_pickup_service] = service
 
 
@@ -199,7 +240,7 @@ def test_unknown_locker_is_404(client):
     assert verify(client, uuid4()).status_code == 404
 
 
-@pytest.mark.skip(reason='Terminal credential removed from pickup in the MVP integration (2244de7)')
+@pytest.mark.skip(reason='The MVP terminal routes do not check a terminal credential')
 def test_pickup_requires_terminal_credential(client, world, settings):
     body = {'lockerId': str(world['locker']), 'pickupCode': CODE}
     assert client.post('/api/terminal/pickup/verify', json=body).status_code == 401
@@ -212,7 +253,7 @@ def test_pickup_requires_terminal_credential(client, world, settings):
     assert client.post('/api/terminal/pickup/confirm', json={}, headers=bad).status_code in (400, 401)
 
 
-@pytest.mark.skip(reason='Terminal credential removed from pickup in the MVP integration (2244de7)')
+@pytest.mark.skip(reason='The MVP terminal routes do not check a terminal credential')
 def test_terminal_cannot_act_for_another_locker(client, world):
     r = verify(client, world['locker'], terminal=world['other_locker'])
     assert r.status_code == 403

@@ -13,8 +13,10 @@ from app.schemas.pickup import (
     PickupVerifyResponse,
 )
 from app.security.pickup_codes import InvalidPickupSession
+from app.services.hardware import ConsoleDoorGateway
 from app.services.pickup_service import (
     CollectionConflict,
+    DoorUnavailable,
     InvalidPickupCode,
     LockerNotFound,
     ParcelNotFound,
@@ -39,6 +41,7 @@ def get_pickup_service(request: Request, db: Session = Depends(get_db)) -> Picku
         PickupRepository(db),
         request.app.state.pickup_codes,
         request.app.state.pickup_sessions,
+        ConsoleDoorGateway(),
     )
 
 
@@ -58,6 +61,7 @@ def _error(status: int, message: str, headers: dict | None = None, **extra) -> J
         401: {"description": "Invalid or expired pickup code"},
         404: {"description": "Unknown locker"},
         423: {"description": "Terminal locked"},
+        503: {"description": "Compartment could not be unlocked"},
     },
 )
 def verify(
@@ -82,6 +86,8 @@ def verify(
             "Invalid or expired pickup code",
             remainingAttempts=exc.remaining_attempts,
         )
+    except DoorUnavailable:
+        return _error(503, "The compartment could not be unlocked. Please try again.")
     response.headers.update(NO_STORE)
     return PickupVerifyResponse(
         parcelId=result.parcel_id,
