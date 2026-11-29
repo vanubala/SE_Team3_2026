@@ -11,12 +11,15 @@
 """
 import hashlib
 import hmac
+import re
+import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 import jwt
 from pydantic import SecretStr
 from app.config import Settings
+from app.schemas.deposit import IssuedPickupCode
 
 PICKUP_SESSION_TTL = timedelta(minutes=10)
 _SESSION_AUDIENCE = 'smart-locker-terminal-pickup'

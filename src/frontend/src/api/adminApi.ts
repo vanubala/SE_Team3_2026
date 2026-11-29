@@ -134,7 +134,7 @@ export const adminApi = {
       operationalStatus?: string;
       operational_status?: string;
       warning?: string | null;
-    }>(`/admin/lockers/${encodeURIComponent(lockerId)}/status`, {
+    }>(`/admin/lockers/${encodeURIComponent(lockerId)}`, {
       method: "PATCH",
       body: JSON.stringify({ operationalStatus }),
     });
