@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import {
   Navigate,
   useNavigate,
@@ -19,12 +19,18 @@ export function TerminalCodePage() {
   const [loading, setLoading] = useState(false);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
 
+  useEffect(() => {
+    if (lockedUntil === null) return;
+    const timer = window.setTimeout(() => setLockedUntil(null), lockedUntil - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [lockedUntil]);
+
   if (routeMode !== "pickup" && routeMode !== "deposit") {
     return <Navigate to="/terminal" replace />;
   }
 
   const mode: TerminalMode = routeMode === "pickup" ? "PICKUP" : "DEPOSIT";
-  const isLocked = lockedUntil !== null && Date.now() < lockedUntil;
+  const isLocked = lockedUntil !== null;
 
   const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();

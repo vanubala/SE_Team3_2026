@@ -11,7 +11,7 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 
 export function LayoutShell() {
   const { user, logout } = useAuth();

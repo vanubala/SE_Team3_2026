@@ -24,37 +24,36 @@ interface LockerInfoDialogProps {
 }
 
 export function LockerInfoDialog({ parcel, onClose }: LockerInfoDialogProps) {
-  const [locker, setLocker] = useState<LockerDetails | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [offlineNote, setOfflineNote] = useState(false);
+  const lockerId = parcel?.preferredLockerId ?? null;
+  const [result, setResult] = useState<{
+    lockerId: string;
+    locker: LockerDetails | null;
+    failed: boolean;
+  } | null>(null);
 
   useEffect(() => {
-    if (!parcel?.preferredLockerId) {
-      setLocker(null);
-      return;
-    }
-
+    if (!lockerId) return;
     let cancelled = false;
-    setLoading(true);
-    setOfflineNote(false);
 
     courierApi
-      .getLockerDetails(parcel.preferredLockerId)
+      .getLockerDetails(lockerId)
       .then((details) => {
-        if (!cancelled) setLocker(details);
+        if (!cancelled) setResult({ lockerId, locker: details, failed: false });
       })
       .catch(() => {
-        if (cancelled) return;
-        setOfflineNote(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setResult({ lockerId, locker: null, failed: true });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [parcel]);
+  }, [lockerId]);
+
+  // Only show the result that belongs to the locker of this parcel.
+  const current = result?.lockerId === lockerId ? result : null;
+  const locker = current?.locker ?? null;
+  const loading = lockerId !== null && current === null;
+  const offlineNote = current?.failed ?? false;
 
   if (!parcel) return null;
 
