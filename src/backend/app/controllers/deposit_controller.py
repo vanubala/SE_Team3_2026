@@ -3,11 +3,8 @@ from collections.abc import Callable
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from app.db.session import get_db
-from app.db.models import Locker
+from app.controllers.parcel_dependencies import Assignment
 from app.schemas.deposit import (
     DepositConfirmationRequest,
     DepositConfirmationResponse,
@@ -15,6 +12,7 @@ from app.schemas.deposit import (
     DepositUnlockResponse,
     TerminalContext,
 )
+from app.schemas.parcels import LockerOut
 from app.services.deposit_service import (
     DepositConflict,
     DepositForbidden,
@@ -42,18 +40,8 @@ class DepositController:
             "/lockers",
             status_code=status.HTTP_200_OK,
         )
-        def list_terminal_lockers(db: Session = Depends(get_db)) -> list[dict]:
-            lockers = db.execute(select(Locker).order_by(Locker.name)).scalars().all()
-            return [
-                {
-                    "lockerId": str(locker.locker_id),
-                    "name": locker.name,
-                    "address": locker.address,
-                    "openingHours": locker.opening_hours,
-                    "operationalStatus": locker.operational_status,
-                }
-                for locker in lockers
-            ]
+        def list_terminal_lockers(service: Assignment) -> list[LockerOut]:
+            return [LockerOut.model_validate(locker) for locker in service.list_lockers()]
 
         @self.router.post(
             "/deposit/unlock",
