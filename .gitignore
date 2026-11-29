@@ -144,3 +144,5 @@ vite.config.ts.timestamp-*
 
 # Editor directories and files
 .DS_Store
+
+.venv
