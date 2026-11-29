@@ -55,6 +55,10 @@ class AssignmentService:
             raise LockerNotFound("Locker not found")
         return locker
 
+    def list_lockers(self) -> list[Locker]:
+        """Returns all lockers, ordered by name."""
+        return self.uow.lockers.find_all_lockers()
+
     def assign_compartment(
         self, courier_id: UUID, parcel_id: UUID, locker_id: UUID, compartment_id: UUID
     ) -> tuple[Parcel, Compartment]:
