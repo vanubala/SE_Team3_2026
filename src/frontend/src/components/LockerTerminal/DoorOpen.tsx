@@ -70,7 +70,7 @@ export function DoorOpenStep({
             onClick={onConfirmClose}
             sx={styles.confirmButton}
           >
-            {loading ? "Confirming..." : "Simulate Closing Door"}
+            {loading ? "Confirming..." : "Close Door"}
           </Button>
         </Box>
       </Stack>

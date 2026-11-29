@@ -5,7 +5,7 @@ from urllib.parse import quote
 
 import httpx
 
-from app.services.notification_service import ConsolePickupGateway
+from app.services.notification_service import DemoOutboxGateway
 
 
 class NotificationProviderError(RuntimeError):
@@ -138,11 +138,9 @@ class TwilioSendGridGateway:
 
 def pickup_notification_gateway_from_env():
     """Keep the local demo on console unless real provider use is explicitly enabled."""
-    provider = os.environ.get("PICKUP_NOTIFICATION_PROVIDER", "console").strip().lower()
-    if provider == "console":
-        return ConsolePickupGateway()
+    provider = os.environ.get("PICKUP_NOTIFICATION_PROVIDER", "demo").strip().lower()
+    if provider in {"console", "demo"}:
+        return DemoOutboxGateway()
     if provider in {"twilio-sendgrid", "twilio_sendgrid"}:
         return TwilioSendGridGateway.from_environment()
-    raise ValueError(
-        "PICKUP_NOTIFICATION_PROVIDER must be 'console' or 'twilio-sendgrid'"
-    )
+    raise ValueError("PICKUP_NOTIFICATION_PROVIDER must be 'demo' or 'twilio-sendgrid'")

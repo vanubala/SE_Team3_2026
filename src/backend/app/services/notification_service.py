@@ -2,6 +2,10 @@
 import asyncio
 import logging
 
+"""For demo outbox gateway"""
+from collections import deque
+from dataclasses import asdict
+
 from app.schemas.deposit import ParcelDeposited, PickupNotificationGateway
 
 logger = logging.getLogger(__name__)
@@ -67,4 +71,39 @@ class NotificationService:
                     await asyncio.sleep(self._retry_delay_seconds * (2 ** (attempt - 1)))
         logger.error(
             "Pickup notification exhausted retries for event %s", event.event_id
+        )
+
+from collections import deque
+import asyncio
+import logging
+
+from app.schemas.deposit import ParcelDeposited, PickupNotificationGateway
+
+logger = logging.getLogger(__name__)
+
+
+class DemoOutboxGateway:
+    """Stores recent notifications in memory and prints them to the backend console."""
+
+    def __init__(self, max_items: int = 20) -> None:
+        self.messages: deque[dict] = deque(maxlen=max_items)
+
+    async def send_pickup_notification(
+        self, *, destination: str, message: str, idempotency_key: str
+    ) -> None:
+        channel = "EMAIL" if "@" in destination else "SMS"
+        self.messages.appendleft(
+            {
+                "id": idempotency_key,
+                "channel": channel,
+                "destination": destination,
+                "message": message,
+            }
+        )
+        print(
+            f"\n--- [MVP NOTIFICATION ({channel})] ---\n"
+            f"To: {destination}\n"
+            f"{message}\n"
+            f"----------------------------------\n",
+            flush=True,
         )

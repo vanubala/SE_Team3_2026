@@ -63,6 +63,16 @@ export function TerminalLayout() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!feedback || feedback.severity !== "success") return;
+
+    const timer = window.setTimeout(() => {
+      setFeedback(null);
+    }, 4000);
+
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
   const activeStation =
     stations.find((s) => s.lockerId === selectedLockerId) ??
     stations[0] ??
