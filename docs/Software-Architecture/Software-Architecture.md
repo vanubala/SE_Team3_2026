@@ -47,7 +47,7 @@ To satisfy our stakeholders' top three quality attributes (see above) while fitt
 | Scenarios | [Use case descriptions](../Requirements-Modeling/Use-case%20models/descriptions.md) |
 | Logical | [Class diagram](../Requirements-Modeling/Domain%20modelling/Class-diagram.md) |
 | Process | Sequence diagrams [SD-Register](../Requirements-Modeling/Behavior%20modelling/SD-Register.png), [SD-Assign](../Requirements-Modeling/Behavior%20modelling/SD-Assign.png), [SD-Notif](../Requirements-Modeling/Behavior%20modelling/SD-Notif.png), [SD-Pickup](../Requirements-Modeling/Behavior%20modelling/SD-Pickup.png) and [SD-Admin](../Requirements-Modeling/Behavior%20modelling/SD-Admin.png) |
-| Development | [Modular-Design.md](Modular-Design.md) |
+| Development | [Component view](#component-view) and [Modular-Design.md](Modular-Design.md) |
 | Physical | [Deployment view](#deployment-view) |
 
 ## Network Communication and Authentication
