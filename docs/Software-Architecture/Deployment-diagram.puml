@@ -1,0 +1,47 @@
+@startuml
+title Smart Parcel Locker System - Deployment Diagram
+
+left to right direction
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam roundcorner 0
+skinparam defaultTextAlignment center
+skinparam nodesep 60
+skinparam ranksep 110
+
+node "Courier or admin computer" <<device>> as staff {
+  rectangle "Web browser" <<execution environment>> as staffBrowser {
+    artifact """src/frontend""\nLoginUI, CourierDashboard,\nAdminDashboard" <<artifact>> as staffApp
+  }
+}
+
+node "Locker station" <<device>> as station {
+  rectangle "Kiosk browser" <<execution environment>> as kiosk {
+    artifact """src/frontend""\nLockerTerminalUI" <<artifact>> as terminalApp
+  }
+  node "Door controller" <<device>> as doors
+}
+
+node "Backend server" <<node>> as server {
+  rectangle "Python 3.12, Uvicorn" <<execution environment>> as uvicorn {
+    artifact """src/backend""\ncontrollers, services, repositories,\nNotification Gateway" <<artifact>> as backend
+  }
+}
+
+node "Database server" <<node>> as dbServer {
+  rectangle "PostgreSQL 16" <<execution environment>> as postgres {
+    artifact """smart_locker database""" <<artifact>> as schema
+  }
+}
+
+node "Twilio SMS API" <<external system>> as twilio
+node "SendGrid Email API" <<external system>> as sendgrid
+
+staff -- server : HTTPS
+kiosk -- server : HTTPS
+doors -- server : HTTPS
+server -- dbServer : TCP 5432
+server -- twilio : HTTPS
+server -- sendgrid : HTTPS
+@enduml
