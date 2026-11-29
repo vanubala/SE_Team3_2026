@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from app.db.models import CompartmentStatus, ParcelStatus
 from app.repositories.pickup_repository import PickupRepository
+from app.schemas.deposit import CompartmentDoorGateway
 from app.security.pickup_codes import (InvalidPickupSession, PickupCodeHasher, PickupSession,
                                        PickupSessionTokens)
 
@@ -64,6 +65,10 @@ class CollectionConflict(PickupError):
     pass
 
 
+class DoorUnavailable(PickupError):
+    pass
+
+
 @dataclass(frozen=True)
 class UnlockResult:
     parcel_id: UUID
@@ -80,11 +85,12 @@ class CollectionResult:
 
 
 class PickupService:
-    def __init__(self, repo: PickupRepository, hasher: PickupCodeHasher,
-                 sessions: PickupSessionTokens, clock: Callable[[], datetime] = utcnow):
+    def __init__(self, repo: PickupRepository, hasher: PickupCodeHasher, sessions: PickupSessionTokens,
+                 door: CompartmentDoorGateway, clock: Callable[[], datetime] = utcnow):
         self.repo = repo
         self.hasher = hasher
         self.sessions = sessions
+        self.door = door
         self.clock = clock
 
     def verify_and_unlock(self, locker_id: UUID, pickup_code: str) -> UnlockResult:
@@ -126,6 +132,10 @@ class PickupService:
             raise
         # The code stays valid until the door closes (confirm), so a recipient
         # whose door fails to open can retry instead of losing their parcel.
+        try:
+            self.door.unlock_compartment(locker_id=str(locker_id), compartment_id=str(compartment.compartment_id))
+        except Exception as exc:
+            raise DoorUnavailable() from exc
         token = self.sessions.issue(PickupSession(parcel.parcel_id, compartment.compartment_id, locker_id), now)
         return UnlockResult(parcel.parcel_id, compartment.compartment_id,
                             compartment.compartment_number, token)
