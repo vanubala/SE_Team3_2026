@@ -4,9 +4,7 @@ import {
   Alert,
   Box,
   Container,
-  Link,
   Paper,
-  Typography,
   type SxProps,
   type Theme,
 } from "@mui/material";
@@ -112,20 +110,7 @@ export function TerminalLayout() {
             />
           </Box>
 
-          <Box sx={styles.footerBar}>
-            <Typography variant="caption" sx={styles.footerText}>
-              Need assistance with a compartment or pickup code?
-            </Typography>
-            <Link
-              component="button"
-              type="button"
-              underline="hover"
-              onClick={() => {}}
-              sx={styles.supportLink}
-            >
-              Help &amp; Support
-            </Link>
-          </Box>
+
         </Paper>
       </Container>
     </Box>
