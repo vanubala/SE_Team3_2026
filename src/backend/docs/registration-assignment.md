@@ -20,6 +20,7 @@ All routes need a courier token (`require_courier`): 401 without a valid token, 
 |---|---|---|
 | `POST /api/parcels` | 201, the registered parcel | 400, 401, 403, 409, 503 |
 | `GET /api/parcels?status=REGISTERED` | 200, the courier's parcels, each with its locker (`lockerId`, `lockerName`) and its compartment once assigned | 400, 401, 403 |
+| `GET /api/lockers` | 200, all lockers with name, address, opening hours and status, ordered by name | 401, 403 |
 | `GET /api/lockers/{lockerId}` | 200, name, address, opening hours and status of the locker | 401, 403, 404 |
 | `GET /api/lockers/{lockerId}/compartments?size=MEDIUM` | 200, all compartments of the locker with their status, and the recommended one | 400, 401, 403, 404, 409 |
 | `POST /api/parcels/{parcelId}/assign` | 200, the assignment | 400, 401, 403, 404, 409 |

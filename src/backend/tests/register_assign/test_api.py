@@ -170,6 +170,22 @@ def test_locker_details(client, belval):
     }
 
 
+def test_lists_all_lockers_by_name(client, belval, session):
+    add_locker(session, locker="loc-kirchberg-01", name="Kirchberg Station")
+
+    response = client.get("/api/lockers", headers=auth())
+
+    assert response.status_code == 200
+    assert [locker["name"] for locker in response.json()] == ["Belval Plaza Station", "Kirchberg Station"]
+    assert response.json()[0] == {
+        "lockerId": BELVAL,
+        "name": "Belval Plaza Station",
+        "address": "1 Avenue du Swing, Belval",
+        "openingHours": "24/7",
+        "operationalStatus": "ONLINE",
+    }
+
+
 def test_unknown_locker_answers_404(client, belval):
     response = client.get(f"/api/lockers/{uid('loc-nowhere')}", headers=auth())
 

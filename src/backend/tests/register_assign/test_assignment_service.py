@@ -69,6 +69,15 @@ def test_get_locker_returns_the_locker_or_raises_for_an_unknown_one(uow, belval)
         AssignmentService(uow).get_locker(uid("loc-nowhere"))
 
 
+def test_list_lockers_returns_all_lockers_by_name(uow, session):
+    add_locker(session, locker="loc-kirchberg-01", name="Kirchberg Station")
+    add_locker(session, locker="loc-belval-01", name="Belval Plaza Station")
+
+    names = [locker.name for locker in AssignmentService(uow).list_lockers()]
+
+    assert names == ["Belval Plaza Station", "Kirchberg Station"]
+
+
 def test_assigns_the_parcel_and_reserves_the_compartment(uow, belval):
     parcel_id = register(uow)
 
