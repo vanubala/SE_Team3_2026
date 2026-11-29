@@ -1,0 +1,114 @@
+@startuml
+title Smart Parcel Locker System - Component View
+
+left to right direction
+skinparam shadowing false
+skinparam monochrome true
+skinparam componentStyle uml2
+skinparam packageStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultTextAlignment center
+skinparam linetype ortho
+skinparam nodesep 35
+skinparam ranksep 55
+skinparam wrapWidth 180
+
+package "Presentation layer (React)" as Presentation {
+  component "LoginUI" as LoginUI
+  component "CourierDashboard" as CourierDashboard
+  component "AdminDashboard" as AdminDashboard
+  component "LockerTerminalUI" as LockerTerminalUI
+  component "Shared HTTP/JWT client" as HttpClient
+  LoginUI ..> HttpClient
+  CourierDashboard ..> HttpClient
+  AdminDashboard ..> HttpClient
+  LockerTerminalUI ..> HttpClient
+}
+
+package "FastAPI backend" as Backend {
+  component "FastAPI application" as FastAPIApp
+  interface "REST API" as IRestAPI
+  FastAPIApp - IRestAPI
+  component "JWT / RBAC middleware" as RBAC
+
+  package "MVP use-case modules" as UseCases {
+    component "Authentication\nAuthController + AuthService" as AuthModule
+    component "UC1 Register parcel\nRegistrationController + RegistrationService" as RegisterModule
+    component "UC2 Assign compartment\nAssignmentController + AssignmentService" as AssignModule
+    component "UC3 Deposit parcel\nDepositController + DepositService" as DepositModule
+    component "UC4 Guest pickup\nPickupController + PickupService" as PickupModule
+    component "UC5 Locker management\nAdminLockerController + LockerManagementService" as AdminModule
+    component "Notification Gateway\n(NotificationService)" as NotificationGateway
+  }
+}
+
+package "Data access" as Repositories {
+  component "UserRepository" as UserRepository
+  component "ParcelRepository" as ParcelRepository
+  component "LockerRepository" as LockerRepository
+  component "PickupRepository" as PickupRepository
+  component "SQLAlchemyDepositRepository" as SQLAlchemyDepositRepository
+  interface "DepositRepository" as IDepositRepository
+  SQLAlchemyDepositRepository - IDepositRepository
+}
+
+database "PostgreSQL" as PostgreSQL
+
+package "MVP locker access" as LockerAccess {
+  component "ConsoleDoorGateway\n(simulated MVP demo adapter)" as ConsoleDoorGateway
+  component "LockerHardwareAdapter\n(planned MVP hardware adapter)" as LockerHardwareAdapter
+  interface "CompartmentDoorGateway" as ICompartmentDoorGateway
+  ConsoleDoorGateway - ICompartmentDoorGateway
+  LockerHardwareAdapter - ICompartmentDoorGateway
+  component "Door controller and sensors" as DoorController
+  LockerHardwareAdapter --> DoorController
+}
+
+package "MVP notification adapters" as Notifications {
+  component "DemoOutboxGateway\n(console MVP demo adapter)" as DemoOutboxGateway
+  component "TwilioSendGridGateway\n(MVP provider adapter)" as TwilioSendGridGateway
+  interface "PickupNotificationGateway" as IPickupNotificationGateway
+  DemoOutboxGateway - IPickupNotificationGateway
+  TwilioSendGridGateway - IPickupNotificationGateway
+  component "Twilio SMS API" as Twilio
+  component "SendGrid Email API" as SendGrid
+  TwilioSendGridGateway --> Twilio : HTTPS SMS
+  TwilioSendGridGateway --> SendGrid : HTTPS email
+}
+
+' Shared UI client and the REST API boundary.
+HttpClient ..> IRestAPI
+FastAPIApp ..> RBAC
+FastAPIApp ..> UseCases : routes
+
+' Authentication path requested in review.
+AuthModule ..> UserRepository
+UserRepository --> PostgreSQL
+
+' UC1, UC2 and UC5 use shared parcel / locker repositories.
+RegisterModule ..> ParcelRepository
+AssignModule ..> ParcelRepository
+AssignModule ..> LockerRepository
+AdminModule ..> LockerRepository
+
+' UC3 deposit, door operation, persistence and notification.
+DepositModule ..> IDepositRepository
+SQLAlchemyDepositRepository ..> LockerRepository : shared session
+DepositModule ..> ICompartmentDoorGateway
+DepositModule ..> NotificationGateway
+NotificationGateway ..> IPickupNotificationGateway
+
+' UC4 pickup; physical door integration remains planned.
+PickupModule ..> PickupRepository
+PickupModule ..> ICompartmentDoorGateway : planned UC4 door operation
+
+' Repository layer uses the shared database.
+Repositories ..> PostgreSQL
+
+legend bottom
+  Lollipop interfaces are provided; dashed arrows show required interfaces or dependencies.
+  Console door and outbox adapters simulate integrations in the MVP demo.
+  Twilio/SendGrid and the locker controller are MVP integrations.
+endlegend
+@enduml
+
