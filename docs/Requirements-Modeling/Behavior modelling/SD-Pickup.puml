@@ -12,7 +12,7 @@ actor "Locker Hardware" as hardware <<Actor>>
 recipient -> ui: selectPickupAndEnterCode(pickupCode)
 activate ui
 
-ui -> ctrl: POST /api/pickups (lockerId, pickupCode)
+ui -> ctrl: POST /api/terminal/pickup/verify (lockerId, pickupCode)
 activate ctrl
 
 ctrl -> service: verifyAndUnlockParcel(lockerId, pickupCode)
@@ -25,7 +25,7 @@ deactivate lockerRepo
 
 alt isLocked == true (5 failed attempts within 15 min)
     service --> ctrl: error("Terminal Locked: Try again in 15 minutes")
-    ctrl --> ui: HTTP 429 Too Many Requests
+    ctrl --> ui: HTTP 423 Locked
     ui --> recipient: displayLockoutScreen(remainingTime)
 
 else isLocked == false
@@ -51,9 +51,9 @@ else isLocked == false
         ui --> recipient: displayCollectionInstructions(compartmentId)
 
         recipient -> hardware: retrieveParcelAndCloseDoor()
-        activate hardware
-        hardware -> service: sensorDoorClosedAndEmpty(parcel.compartmentId)
-        deactivate hardware
+        hardware -> ui: doorClosed(compartmentId, parcelDetected)
+        ui -> ctrl: POST /api/terminal/pickup/confirm (parcelId, compartmentId, doorClosed, parcelDetected, pickupSessionToken)
+        ctrl -> service: confirmCollection(parcelId, compartmentId, pickupSessionToken, doorClosed, parcelDetected)
 
         service -> parcelRepo: markCollectedAndInvalidateCode(parcel.parcelId, collectedAt)
         activate parcelRepo

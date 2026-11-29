@@ -1,0 +1,62 @@
+@startuml Deposit and Notification Sequence Diagram
+title UC3: Deposit a Parcel and Notify the Recipient
+
+actor "Courier" as courier
+actor "Locker Hardware" as hardware <<Actor>>
+boundary "LockerTerminalUI" as ui <<boundary>>
+control "DepositController" as ctrl <<control>>
+entity "DepositService" as service <<service>>
+database "ParcelRepository" as parcelRepo <<repo>>
+database "LockerRepository" as lockerRepo <<repo>>
+actor "Notification Gateway" as gateway <<Service>>
+actor "Recipient" as recipient
+
+courier -> hardware: placeParcelAndCloseDoor()
+hardware -> ui: doorClosed(compartmentId, parcelDetected)
+activate ui
+
+ui -> ctrl: POST /api/terminal/deposit/confirm (parcelId, compartmentId, doorClosed, parcelDetected)
+activate ctrl
+
+ctrl -> service: confirmDeposit(parcelId, compartmentId, parcelDetected)
+activate service
+
+alt parcelDetected
+
+    service -> lockerRepo: updateCompartmentStatus(compartmentId, "OCCUPIED")
+    activate lockerRepo
+    lockerRepo --> service: compartmentOccupied
+    deactivate lockerRepo
+
+    service -> service: generatePickupCode()\n(single-use, issuedAt = depositedAt,\nexpiresAt = pickupDeadline = depositedAt + 7 days)
+
+    service -> parcelRepo: saveDeposit(parcelId, status = "READY_FOR_PICKUP",\ndepositedAt, pickupDeadline, pickupCode)
+    activate parcelRepo
+    parcelRepo --> service: parcelDetails(recipientContact)
+    deactivate parcelRepo
+
+    service -> lockerRepo: findLockerByCompartment(compartmentId)
+    activate lockerRepo
+    lockerRepo --> service: lockerInfo(address, openingHours, instructions)
+    deactivate lockerRepo
+
+    service ->> gateway: ParcelDeposited(recipientContact, pickupCode,\nlockerAddress, openingHours, pickupDeadline, instructions)
+    activate gateway
+
+    service --> ctrl: depositConfirmed(parcelId)
+    ctrl --> ui: HTTP 200 OK ("Deposit confirmed")
+    ui --> courier: displayDepositConfirmation()
+
+    gateway -> recipient: sendSmsOrEmail(pickupCode, lockerAddress,\nopeningHours, pickupDeadline, instructions)
+    deactivate gateway
+
+else no parcel detected
+    service --> ctrl: depositRejected("No parcel detected")
+    ctrl --> ui: HTTP 409 Conflict ("No parcel detected")
+    ui --> courier: displayError("No parcel detected, scan the parcel ID to reopen the compartment")
+end
+
+deactivate service
+deactivate ctrl
+deactivate ui
+@enduml
