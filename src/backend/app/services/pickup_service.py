@@ -105,6 +105,7 @@ class PickupService:
 
     verify (PIN)      -> opens the parcel's single ACTIVE session and unlocks the door.
     unlock (token)    -> retries the unlock for that same session; no new session.
+    cancel (token)    -> the recipient stopped (or the terminal timed out): PIN works again.
     confirm (token)   -> door closed, parcel gone: session COMPLETED, PIN invalidated.
 
     The PIN stays valid until collection, so a recipient is never locked out of
@@ -215,6 +216,27 @@ class PickupService:
             raise DoorUnavailable() from exc
         return UnlockResult(session.parcel_id, session.compartment_id,
                             compartment.compartment_number, session_token)
+
+    def cancel(self, session_token: str) -> None:
+        """End the session without collecting, so the PIN can start a new pickup at once.
+
+        Only the token holder can cancel: knowing the PIN is not enough to
+        abort someone else's pickup. Cancelling twice is not an error.
+        """
+        claims = self._claims(session_token)
+        now = self.clock()
+        try:
+            session = self.repo.lock_session(claims.session_id)
+            if session is None:
+                raise PickupSessionRejected()
+            if session.status == PickupSessionStatus.ACTIVE and _aware(session.expires_at) > now:
+                session.status, session.ended_at = PickupSessionStatus.CANCELLED, now
+            elif session.status != PickupSessionStatus.CANCELLED:
+                raise PickupSessionRejected()
+            self.repo.commit()
+        except Exception:
+            self.repo.rollback()
+            raise
 
     def confirm_collection(self, terminal_locker_id: UUID, parcel_id: UUID, compartment_id: UUID,
                            session_token: str, door_closed: bool,

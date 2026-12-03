@@ -18,7 +18,7 @@ class PickupVerifyResponse(BaseModel):
 
 
 class PickupUnlockRequest(BaseModel):
-    """Retry the unlock of the pickup session the token names (door did not open)."""
+    """Names a pickup session: /unlock retries its door, /cancel ends it."""
     model_config = ConfigDict(extra='forbid')
     pickupSessionToken: str = Field(min_length=1, max_length=2048, repr=False)
 

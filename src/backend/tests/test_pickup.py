@@ -359,6 +359,10 @@ def unlock(client, token):
     return client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token})
 
 
+def cancel(client, token):
+    return client.post('/api/terminal/pickup/cancel', json={'pickupSessionToken': token})
+
+
 def sessions(engine):
     from app.db.models import PickupSession
     with Session(engine) as db:
@@ -449,3 +453,27 @@ def test_database_allows_one_active_session_per_parcel(engine, world):
         db.add(row('ACTIVE'))
         with pytest.raises(IntegrityError):
             db.commit()
+
+
+def test_cancel_releases_the_pin_at_once(client, engine, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    r = cancel(client, token)
+    assert r.status_code == 204 and r.headers['cache-control'] == 'no-store'
+    assert cancel(client, token).status_code == 204  # cancelling twice is not an error
+    assert verify(client, world['locker']).status_code == 200
+    assert sessions(engine) == [('CANCELLED', 1), ('ACTIVE', 1)]
+
+
+def test_cancelled_session_can_neither_unlock_nor_collect(client, engine, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    assert cancel(client, token).status_code == 204
+    assert unlock(client, token).status_code == 401
+    assert confirm(client, confirm_body(world, token)).status_code == 401
+    assert load(engine, Parcel, world['parcel']).status == 'READY_FOR_PICKUP'
+
+
+def test_cancel_needs_the_session_token_and_an_open_session(client, world):
+    assert cancel(client, 'forged').status_code == 401
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    assert confirm(client, confirm_body(world, token)).status_code == 200
+    assert cancel(client, token).status_code == 401

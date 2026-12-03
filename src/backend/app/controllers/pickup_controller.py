@@ -129,6 +129,26 @@ def retry_unlock(
     return _unlock_response(response, result)
 
 
+@router.post(
+    "/cancel",
+    status_code=204,
+    responses={
+        400: {"description": "Invalid request"},
+        401: {"description": "Invalid or expired pickup session, or already completed"},
+    },
+)
+def cancel(
+    payload: PickupUnlockRequest,
+    service: PickupService = Depends(get_pickup_service),
+):
+    """End the current pickup session without collecting; the PIN works again."""
+    try:
+        service.cancel(payload.pickupSessionToken)
+    except PickupSessionRejected:
+        return _error(401, "Invalid or expired pickup session")
+    return Response(status_code=204, headers=NO_STORE)
+
+
 def _unlock_response(response: Response, result) -> PickupVerifyResponse:
     response.headers.update(NO_STORE)
     return PickupVerifyResponse(
