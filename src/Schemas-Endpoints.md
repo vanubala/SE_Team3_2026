@@ -322,13 +322,13 @@ Validates a guest recipient's 6-digit PIN / QR code at the physical terminal and
   "pickupSessionToken": "eyJhbGciOiJIUzI1NiIs..."
 }
 ```
-* A correct PIN opens a **pickup session** (`PickupSessions`, §1.7) and the response carries `pickupSessionToken`, a signed token valid for 10 minutes that names that session. It must be sent to `/unlock` (retry) and `/confirm`.
-* A parcel has at most one `ACTIVE` session. The PIN stays valid until collection, but while a session is active the PIN cannot open the door again: retrying the unlock goes through `/unlock` with the token, and entering the PIN again returns `409`. If the door command fails, the session is cancelled and the PIN works again. An abandoned session expires after 10 minutes, and then the PIN opens a new one.
+* A correct PIN opens a **pickup session** (`PickupSessions`, §1.7) and the response carries `pickupSessionToken`, a signed token valid for 10 minutes that names that session. It must be sent to `/unlock` (retry), `/cancel` and `/confirm`. The terminal keeps it in `localStorage`, so a reload or restart resumes the pickup instead of leaving the PIN blocked.
+* A parcel has at most one `ACTIVE` session. The PIN stays valid until collection, but while a session is active the PIN cannot open the door again: retrying the unlock goes through `/unlock` with the token, and entering the PIN again returns `409`. If the door command fails, or the terminal calls `/cancel` (Cancel button, or 3 minutes without activity on the door screen), the session is cancelled and the PIN works again. A session nobody ends expires after 10 minutes, and then the PIN opens a new one.
 * **Errors** (standard envelope plus the extra field shown):
   * `400 Bad Request` — `pickupCode` is not exactly 6 digits, or `lockerId` is not a UUID (not counted as a failed attempt).
   * `401 Unauthorized` — Invalid, expired, already used, or other-station PIN (increments the terminal's `failed_attempts`). Body adds `"remainingAttempts": 3`.
   * `404 Not Found` — Unknown `lockerId`.
-  * `409 Conflict` — Correct PIN, but a pickup of this parcel is already in progress (not counted as a failed attempt).
+  * `409 Conflict` — Correct PIN, but a pickup of this parcel is already in progress (not counted as a failed attempt). Body adds `"retryAfterSeconds": 240` (time until that session expires); `Retry-After` header is set.
   * `503 Service Unavailable` — `PICKUP_CODE_SECRET` is not configured, or the door could not be unlocked (the session is cancelled and the PIN stays valid).
   * `423 Locked` — Terminal locked for 15 minutes after 5 consecutive failed attempts (`NFR_02`); returned on the 5th failure and for every attempt, correct or not, until it expires. Body adds `"retryAfterSeconds": 900`; `Retry-After` header is set.
 
@@ -344,6 +344,13 @@ Retries the unlock for the current pickup session when the door did not open. It
 * **Response (`200 OK`):** same body as `/verify`, with the same `pickupSessionToken`.
 * A session can unlock the door at most 3 times in total (the first unlock from `/verify` plus 2 retries).
 * **Errors:** `400` (malformed body), `401` (forged or expired token, or the session is no longer active), `409` (retry limit reached), `503` (the door could not be unlocked).
+
+#### `POST /api/terminal/pickup/cancel`
+Ends the current pickup session without collecting, so the PIN can start a new pickup at once. Only the holder of the session token can cancel; knowing the PIN is not enough.
+* **Access:** Public Kiosk Terminal
+* **Request Body:** `{ "pickupSessionToken": "eyJhbGciOiJIUzI1NiIs..." }`
+* **Response:** `204 No Content`. Cancelling an already cancelled session also returns `204`.
+* **Errors:** `400` (malformed body), `401` (forged or expired token, or the session was completed or replaced).
 
 #### `POST /api/terminal/pickup/confirm`
 Finalizes collection once the recipient closes the compartment door; marks parcel `COLLECTED`, invalidates the pickup code, and frees the compartment (`AVAILABLE`).
