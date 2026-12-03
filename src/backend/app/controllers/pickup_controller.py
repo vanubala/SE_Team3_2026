@@ -20,6 +20,7 @@ from app.services.pickup_service import (
     InvalidPickupCode,
     LockerNotFound,
     ParcelNotFound,
+    PickupInProgress,
     PickupService,
     PickupSessionRejected,
     TerminalLocked,
@@ -60,6 +61,7 @@ def _error(status: int, message: str, headers: dict | None = None, **extra) -> J
         400: {"description": "Invalid request"},
         401: {"description": "Invalid or expired pickup code"},
         404: {"description": "Unknown locker"},
+        409: {"description": "A pickup of this parcel is already in progress"},
         423: {"description": "Terminal locked"},
         503: {"description": "Compartment could not be unlocked"},
     },
@@ -86,8 +88,14 @@ def verify(
             "Invalid or expired pickup code",
             remainingAttempts=exc.remaining_attempts,
         )
+    except PickupInProgress:
+        return _error(409, "A pickup of this parcel is already in progress")
     except DoorUnavailable:
         return _error(503, "The compartment could not be unlocked. Please try again.")
+    return _unlock_response(response, result)
+
+
+def _unlock_response(response: Response, result) -> PickupVerifyResponse:
     response.headers.update(NO_STORE)
     return PickupVerifyResponse(
         parcelId=result.parcel_id,

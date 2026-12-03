@@ -8,11 +8,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
-from app.db.models import CompartmentStatus, ParcelStatus
+from sqlalchemy.exc import IntegrityError
+from app.db.models import CompartmentStatus, ParcelStatus, PickupSession, PickupSessionStatus
 from app.repositories.pickup_repository import PickupRepository
 from app.schemas.deposit import CompartmentDoorGateway
-from app.security.pickup_codes import (InvalidPickupSession, PickupCodeHasher, PickupSession,
-                                       PickupSessionTokens)
+from app.security.pickup_codes import (PICKUP_SESSION_TTL, InvalidPickupSession, PickupCodeHasher,
+                                       PickupSessionClaims, PickupSessionTokens)
 
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_DURATION = timedelta(minutes=15)
@@ -65,6 +66,10 @@ class CollectionConflict(PickupError):
     pass
 
 
+class PickupInProgress(PickupError):
+    """The PIN is correct, but another pickup of the same parcel is still open."""
+
+
 class DoorUnavailable(PickupError):
     pass
 
@@ -85,6 +90,18 @@ class CollectionResult:
 
 
 class PickupService:
+    """Guest pickup as an explicit session (UC4).
+
+    verify (PIN)      -> opens the parcel's single ACTIVE session and unlocks the door.
+    confirm (token)   -> door closed, parcel gone: session COMPLETED, PIN invalidated.
+
+    The PIN stays valid until collection, so a recipient is never locked out of
+    their parcel, but it cannot start a second pickup while one is in progress:
+    that is a 409, not another unlock. A session ends early when the door
+    command fails (CANCELLED) or when it times out (EXPIRED); then the PIN
+    opens a new one.
+    """
+
     def __init__(self, repo: PickupRepository, hasher: PickupCodeHasher, sessions: PickupSessionTokens,
                  door: CompartmentDoorGateway, clock: Callable[[], datetime] = utcnow):
         self.repo = repo
@@ -98,6 +115,8 @@ class PickupService:
         if self.repo.find_locker(locker_id) is None:
             raise LockerNotFound()
         try:
+            # Also serialises every verify at this station, so two terminals'
+            # requests for the same parcel cannot both open a session.
             state = self.repo.lock_terminal_state(locker_id)
             locked_until = _aware(state.locked_until)
             if locked_until is not None and locked_until > now:
@@ -124,31 +143,47 @@ class PickupService:
 
             _code, parcel, compartment = match
             state.failed_attempts, state.last_failed_at, state.locked_until = 0, None, None
+            active = self.repo.lock_active_session(parcel.parcel_id)
+            if active is not None:
+                if _aware(active.expires_at) > now:
+                    self.repo.commit()
+                    raise PickupInProgress()
+                active.status, active.ended_at = PickupSessionStatus.EXPIRED, now
+                self.repo.flush()
+            session = PickupSession(parcel_id=parcel.parcel_id, compartment_id=compartment.compartment_id,
+                                    locker_id=locker_id, status=PickupSessionStatus.ACTIVE, unlock_count=1,
+                                    started_at=now, expires_at=now + PICKUP_SESSION_TTL)
+            try:
+                self.repo.add_session(session)
+            except IntegrityError as exc:
+                # Another request opened a session first (uq_pickup_sessions_active_parcel).
+                self.repo.rollback()
+                raise PickupInProgress() from exc
+            session_id = session.session_id
             self.repo.commit()
         except PickupError:
             raise
         except Exception:
             self.repo.rollback()
             raise
-        # The code stays valid until the door closes (confirm), so a recipient
-        # whose door fails to open can retry instead of losing their parcel.
         try:
             self.door.unlock_compartment(locker_id=str(locker_id), compartment_id=str(compartment.compartment_id))
         except Exception as exc:
+            # Retrying a failed operation must not look like a pickup in
+            # progress: release the session so the same PIN works again.
+            self._end_session(session_id, PickupSessionStatus.CANCELLED)
             raise DoorUnavailable() from exc
-        token = self.sessions.issue(PickupSession(parcel.parcel_id, compartment.compartment_id, locker_id), now)
+        token = self.sessions.issue(PickupSessionClaims(session_id, parcel.parcel_id,
+                                                        compartment.compartment_id, locker_id), now)
         return UnlockResult(parcel.parcel_id, compartment.compartment_id,
                             compartment.compartment_number, token)
 
     def confirm_collection(self, terminal_locker_id: UUID, parcel_id: UUID, compartment_id: UUID,
                            session_token: str, door_closed: bool,
                            parcel_detected: bool) -> CollectionResult:
-        try:
-            session = self.sessions.verify(session_token)
-        except InvalidPickupSession as exc:
-            raise PickupSessionRejected() from exc
-        if (session.parcel_id != parcel_id or session.compartment_id != compartment_id
-                or session.locker_id != terminal_locker_id):
+        claims = self._claims(session_token)
+        if (claims.parcel_id != parcel_id or claims.compartment_id != compartment_id
+                or claims.locker_id != terminal_locker_id):
             raise PickupSessionRejected()
         if not door_closed:
             raise CollectionConflict('Compartment door is still open')
@@ -162,12 +197,17 @@ class PickupService:
                 raise ParcelNotFound()
             compartment = self.repo.lock_compartment(compartment_id)
             if compartment is None or parcel.compartment_id != compartment_id \
-                    or compartment.locker_id != session.locker_id:
+                    or compartment.locker_id != claims.locker_id:
                 raise CollectionConflict('Parcel is not stored in this compartment')
-            if parcel.status == ParcelStatus.COLLECTED:
+            session = self.repo.lock_session(claims.session_id)
+            if session is None or session.parcel_id != parcel_id:
+                raise PickupSessionRejected()
+            if session.status == PickupSessionStatus.COMPLETED:
                 # Retried confirm after a dropped connection: report the same outcome.
                 self.repo.commit()
                 return CollectionResult(parcel.parcel_id, parcel.status, compartment.status)
+            if session.status != PickupSessionStatus.ACTIVE or _aware(session.expires_at) <= now:
+                raise PickupSessionRejected()
             code = self.repo.lock_code_for_parcel(parcel_id)
             if parcel.status != ParcelStatus.READY_FOR_PICKUP or code is None or code.used_at is not None:
                 raise CollectionConflict('Parcel is not awaiting pickup')
@@ -179,6 +219,7 @@ class PickupService:
             # hash of a used code frees that PIN for future deposits, so the
             # 1,000,000 PIN space is not used up by historical rows.
             code.code_hash = f'{RETIRED_HASH_PREFIX}{code.code_id}'
+            session.status, session.ended_at = PickupSessionStatus.COMPLETED, now
             if compartment.status == CompartmentStatus.OCCUPIED:
                 compartment.status = CompartmentStatus.AVAILABLE
                 compartment.version += 1
@@ -189,3 +230,18 @@ class PickupService:
             self.repo.rollback()
             raise
 
+    def _claims(self, session_token: str) -> PickupSessionClaims:
+        try:
+            return self.sessions.verify(session_token)
+        except InvalidPickupSession as exc:
+            raise PickupSessionRejected() from exc
+
+    def _end_session(self, session_id: UUID, status: PickupSessionStatus) -> None:
+        try:
+            session = self.repo.lock_session(session_id)
+            if session is not None and session.status == PickupSessionStatus.ACTIVE:
+                session.status, session.ended_at = status, self.clock()
+            self.repo.commit()
+        except Exception:
+            # Best effort: an unreleased session still expires after PICKUP_SESSION_TTL.
+            self.repo.rollback()
