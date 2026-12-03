@@ -5,6 +5,7 @@ import {
   useNavigate,
   useOutletContext,
 } from "react-router-dom";
+import { pickupSessionStore } from "../../api/pickupSessionStore";
 import { terminalApi } from "../../api/terminalApi";
 import { DoorOpenStep } from "../../components/LockerTerminal/DoorOpen";
 import type { TerminalOutletContext } from "../../components/LockerTerminal/TerminalLayout";
@@ -24,12 +25,28 @@ export function TerminalDoorPage() {
   const { lockerId, setFeedback } = useOutletContext<TerminalOutletContext>();
   const [loading, setLoading] = useState(false);
 
-  const state = location.state as DoorLocationState | null;
+  const state =
+    (location.state as DoorLocationState | null) ?? savedPickupState(lockerId);
 
   // Guard: if someone opens /terminal/door-open directly without unlocking a box first
   if (!state) {
     return <Navigate to="/terminal" replace />;
   }
+
+  // The server no longer accepts this session (expired, cancelled, replaced):
+  // drop it and start over, instead of offering buttons that cannot work.
+  const endIfSessionGone = (err: unknown): boolean => {
+    if (!(err instanceof TerminalApiError) || err.code !== "INVALID_CODE") {
+      return false;
+    }
+    pickupSessionStore.clear();
+    setFeedback({
+      severity: "error",
+      message: "This pickup session has ended. Please enter your code again.",
+    });
+    navigate("/terminal", { replace: true });
+    return true;
+  };
 
   const handleRetryUnlock = async () => {
     if (loading || !state.pickupSessionToken) return;
@@ -42,6 +59,7 @@ export function TerminalDoorPage() {
         message: `Compartment #${state.compartmentNumber} unlocked again.`,
       });
     } catch (err) {
+      if (endIfSessionGone(err)) return;
       const msg =
         err instanceof TerminalApiError
           ? err.message
@@ -70,6 +88,7 @@ export function TerminalDoorPage() {
           state.compartmentId,
           state.pickupSessionToken
         );
+        pickupSessionStore.clear();
         setFeedback({
           severity: "success",
           message: `Compartment #${state.compartmentNumber} closed. Parcel collected—thank you!`,
@@ -93,6 +112,7 @@ export function TerminalDoorPage() {
       }
       navigate("/terminal", { replace: true });
     } catch (err) {
+      if (state.mode === "PICKUP" && endIfSessionGone(err)) return;
       const msg =
         err instanceof TerminalApiError
           ? err.message
@@ -117,4 +137,16 @@ export function TerminalDoorPage() {
       }
     />
   );
+}
+
+function savedPickupState(lockerId: string): DoorLocationState | null {
+  const saved = pickupSessionStore.load(lockerId);
+  if (!saved) return null;
+  return {
+    mode: "PICKUP",
+    parcelId: saved.parcelId,
+    compartmentId: saved.compartmentId,
+    compartmentNumber: saved.compartmentNumber,
+    pickupSessionToken: saved.pickupSessionToken,
+  };
 }
