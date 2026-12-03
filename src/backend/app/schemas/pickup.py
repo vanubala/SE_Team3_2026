@@ -17,10 +17,15 @@ class PickupVerifyResponse(BaseModel):
     pickupSessionToken: str
 
 
-class PickupUnlockRequest(BaseModel):
-    """Names a pickup session: /unlock retries its door, /cancel ends it."""
+class PickupSessionRequest(BaseModel):
+    """Names a pickup session, for /cancel."""
     model_config = ConfigDict(extra='forbid')
     pickupSessionToken: str = Field(min_length=1, max_length=2048, repr=False)
+
+
+class PickupUnlockRequest(PickupSessionRequest):
+    """Retry the unlock of the session: the PIN is required again."""
+    pickupCode: str = Field(pattern=r'^\d{6}$', repr=False)
 
 
 class PickupConfirmRequest(BaseModel):

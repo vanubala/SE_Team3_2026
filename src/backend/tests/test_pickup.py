@@ -355,8 +355,8 @@ def test_pickup_code_is_never_echoed_in_validation_errors(client, world):
 
 # --- Explicit pickup session: retrying a failed unlock vs. starting a second pickup ---
 
-def unlock(client, token):
-    return client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token})
+def unlock(client, token, code=CODE):
+    return client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token, 'pickupCode': code})
 
 
 def cancel(client, token):
@@ -477,3 +477,27 @@ def test_cancel_needs_the_session_token_and_an_open_session(client, world):
     token = verify(client, world['locker']).json()['pickupSessionToken']
     assert confirm(client, confirm_body(world, token)).status_code == 200
     assert cancel(client, token).status_code == 401
+
+
+def test_retry_needs_the_pin_again(client, engine, world, caplog):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    # Someone at an abandoned door screen has the token but not the PIN.
+    no_pin = client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token})
+    assert no_pin.status_code == 400
+    with caplog.at_level(logging.INFO, logger='app.services.hardware'):
+        r = unlock(client, token, OTHER_CODE)
+    assert r.status_code == 401 and r.json()['remainingAttempts'] == 4
+    assert 'UNLOCK' not in caplog.text
+    assert sessions(engine) == [('ACTIVE', 1)]
+    assert unlock(client, token).status_code == 200
+    assert load(engine, TerminalLockout, world['locker']).failed_attempts == 0
+
+
+def test_wrong_pins_at_retry_lock_the_terminal(client, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    for _ in range(4):
+        assert unlock(client, token, OTHER_CODE).status_code == 401
+    assert unlock(client, token, OTHER_CODE).status_code == 423
+    # Locked: even the right PIN is refused, at /unlock and at /verify.
+    assert unlock(client, token).status_code == 423
+    assert verify(client, world['locker']).status_code == 423

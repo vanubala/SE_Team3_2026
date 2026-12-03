@@ -14,5 +14,5 @@
 
 - Choose where to terminate HTTPS and verify login and protected routes in the deployed environment for NFR_01.
 - Agree when an expired parcel stops blocking reuse, and how to record its physical clearance.
-- Terminal-wide lockouts are stored in `terminal_lockouts`. Each accepted PIN opens a row in `pickup_sessions`, with at most one `ACTIVE` row per parcel: a repeated PIN during an active pickup gets `409` with `retryAfterSeconds`, the door is reopened only through `/unlock` with the session token, and `/cancel` releases the PIN early. Pickup codes are issued at deposit. Pickup sends the unlock command for valid codes through the same door gateway as deposit.
+- Terminal-wide lockouts are stored in `terminal_lockouts`. Each accepted PIN opens a row in `pickup_sessions`, with at most one `ACTIVE` row per parcel: a repeated PIN during an active pickup gets `409` with `retryAfterSeconds`, the door is reopened only through `/unlock` with the session token and the PIN, and `/cancel` releases the PIN early. Pickup codes are issued at deposit. Pickup sends the unlock command for valid codes through the same door gateway as deposit.
 - Wire the feature routers into the shared application and confirm what database interfaces each module needs.

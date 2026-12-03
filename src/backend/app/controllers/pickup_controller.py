@@ -9,6 +9,7 @@ from app.repositories.pickup_repository import PickupRepository
 from app.schemas.pickup import (
     PickupConfirmRequest,
     PickupConfirmResponse,
+    PickupSessionRequest,
     PickupUnlockRequest,
     PickupVerifyRequest,
     PickupVerifyResponse,
@@ -107,8 +108,9 @@ def verify(
     response_model=PickupVerifyResponse,
     responses={
         400: {"description": "Invalid request"},
-        401: {"description": "Invalid, expired or finished pickup session"},
+        401: {"description": "Wrong PIN, or invalid, expired or finished pickup session"},
         409: {"description": "Unlock retry limit reached for this session"},
+        423: {"description": "Terminal locked"},
         503: {"description": "Compartment could not be unlocked"},
     },
 )
@@ -117,11 +119,28 @@ def retry_unlock(
     response: Response,
     service: PickupService = Depends(get_pickup_service),
 ):
-    """Reopen the door for the current pickup session without starting a new one."""
+    """Reopen the door for the current pickup session without starting a new one.
+
+    The PIN is required again, so a door screen left behind cannot be used to
+    reopen the door; wrong PINs count towards the terminal lockout.
+    """
     try:
-        result = service.retry_unlock(payload.pickupSessionToken)
+        result = service.retry_unlock(payload.pickupSessionToken, payload.pickupCode)
     except PickupSessionRejected:
         return _error(401, "Invalid or expired pickup session")
+    except TerminalLocked as exc:
+        return _error(
+            423,
+            "Terminal locked after 5 failed attempts. Try again later.",
+            {"Retry-After": str(exc.retry_after_seconds)},
+            retryAfterSeconds=exc.retry_after_seconds,
+        )
+    except InvalidPickupCode as exc:
+        return _error(
+            401,
+            "Invalid or expired pickup code",
+            remainingAttempts=exc.remaining_attempts,
+        )
     except UnlockLimitReached:
         return _error(409, "Unlock retry limit reached. Please contact support.")
     except DoorUnavailable:
@@ -138,7 +157,7 @@ def retry_unlock(
     },
 )
 def cancel(
-    payload: PickupUnlockRequest,
+    payload: PickupSessionRequest,
     service: PickupService = Depends(get_pickup_service),
 ):
     """End the current pickup session without collecting; the PIN works again."""

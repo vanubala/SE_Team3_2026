@@ -70,7 +70,12 @@ export function TerminalDoorPage() {
   // The server no longer accepts this session (expired, cancelled, replaced):
   // drop it and start over, instead of offering buttons that cannot work.
   const endIfSessionGone = (err: unknown): boolean => {
-    if (!(err instanceof TerminalApiError) || err.code !== "INVALID_CODE") {
+    // A wrong PIN at retry is also a 401, but it carries remainingAttempts.
+    if (
+      !(err instanceof TerminalApiError) ||
+      err.code !== "INVALID_CODE" ||
+      err.remainingAttempts !== undefined
+    ) {
       return false;
     }
     pickupSessionStore.clear();
@@ -82,22 +87,26 @@ export function TerminalDoorPage() {
     return true;
   };
 
-  const handleRetryUnlock = async () => {
+  const handleRetryUnlock = async (pickupCode: string) => {
     if (loading || !state.pickupSessionToken) return;
     setActivity((n) => n + 1);
     setLoading(true);
     setFeedback(null);
     try {
-      await terminalApi.retryPickupUnlock(state.pickupSessionToken);
+      await terminalApi.retryPickupUnlock(state.pickupSessionToken, pickupCode);
       setFeedback({
         severity: "success",
         message: `Compartment #${state.compartmentNumber} unlocked again.`,
       });
     } catch (err) {
       if (endIfSessionGone(err)) return;
+      const attempts =
+        err instanceof TerminalApiError && err.remainingAttempts !== undefined
+          ? ` (${err.remainingAttempts} attempts remaining)`
+          : "";
       const msg =
         err instanceof TerminalApiError
-          ? err.message
+          ? `${err.message}${attempts}`
           : "Failed to unlock the compartment.";
       setFeedback({ severity: "error", message: msg });
     } finally {

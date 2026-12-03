@@ -117,9 +117,11 @@ export const terminalApi = {
     }),
 
   // Reopen the door for the current pickup session (door did not open).
-  retryPickupUnlock: (pickupSessionToken: string) =>
+  // The PIN is required again, so an abandoned door screen cannot reopen it.
+  retryPickupUnlock: (pickupSessionToken: string, pickupCode: string) =>
     postJson<PickupVerifyResponse>("/terminal/pickup/unlock", {
       pickupSessionToken,
+      pickupCode,
     }),
 
   // End the current pickup session without collecting; the PIN works again.
