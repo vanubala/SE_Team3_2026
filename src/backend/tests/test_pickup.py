@@ -355,6 +355,10 @@ def test_pickup_code_is_never_echoed_in_validation_errors(client, world):
 
 # --- Explicit pickup session: retrying a failed unlock vs. starting a second pickup ---
 
+def unlock(client, token):
+    return client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token})
+
+
 def sessions(engine):
     from app.db.models import PickupSession
     with Session(engine) as db:
@@ -371,6 +375,32 @@ def test_pin_cannot_start_a_second_pickup_while_one_is_in_progress(client, engin
     assert sessions(engine) == [('ACTIVE', 1)]
     # A correct PIN is not a guess: it does not count towards the lockout.
     assert load(engine, TerminalLockout, world['locker']).failed_attempts == 0
+
+
+def test_retry_reopens_the_door_for_the_same_session(client, engine, world, caplog):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    with caplog.at_level(logging.INFO, logger='app.services.hardware'):
+        r = unlock(client, token)
+    assert r.status_code == 200 and r.headers['cache-control'] == 'no-store'
+    assert r.json()['compartmentNumber'] == 4 and r.json()['pickupSessionToken'] == token
+    assert 'UNLOCK' in caplog.text
+    assert sessions(engine) == [('ACTIVE', 2)]
+    assert confirm(client, confirm_body(world, token)).status_code == 200
+    assert sessions(engine) == [('COMPLETED', 2)]
+
+
+def test_retry_is_limited_per_session(client, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    assert unlock(client, token).status_code == 200
+    assert unlock(client, token).status_code == 200
+    assert unlock(client, token).status_code == 409
+
+
+def test_retry_is_rejected_after_collection_or_with_a_forged_token(client, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    assert confirm(client, confirm_body(world, token)).status_code == 200
+    assert unlock(client, token).status_code == 401
+    assert unlock(client, 'forged').status_code == 401
 
 
 def test_failed_door_releases_the_session(client, engine, world):
@@ -391,7 +421,8 @@ def test_abandoned_session_expires_and_the_pin_works_again(client, engine, world
     now['t'] = start + timedelta(minutes=11)
     assert verify(client, world['locker']).status_code == 200
     assert sessions(engine) == [('EXPIRED', 1), ('ACTIVE', 1)]
-    # The superseded session cannot collect.
+    # The superseded session can neither reopen the door nor collect.
+    assert unlock(client, old).status_code == 401
     assert confirm(client, confirm_body(world, old)).status_code == 401
 
 

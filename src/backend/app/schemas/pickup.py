@@ -17,6 +17,12 @@ class PickupVerifyResponse(BaseModel):
     pickupSessionToken: str
 
 
+class PickupUnlockRequest(BaseModel):
+    """Retry the unlock of the pickup session the token names (door did not open)."""
+    model_config = ConfigDict(extra='forbid')
+    pickupSessionToken: str = Field(min_length=1, max_length=2048, repr=False)
+
+
 class PickupConfirmRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     parcelId: UUID

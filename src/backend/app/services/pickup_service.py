@@ -19,6 +19,9 @@ MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_DURATION = timedelta(minutes=15)
 # Failures further apart than this are not "consecutive" and start a new count.
 FAILURE_WINDOW = timedelta(minutes=15)
+# Unlocks one session may send: the first after the PIN, then explicit retries
+# when the door did not open. Bounds how often a session can reopen a door.
+MAX_UNLOCKS_PER_SESSION = 3
 # Never a valid hex HMAC, so a retired row can never match a PIN lookup.
 RETIRED_HASH_PREFIX = 'retired:'
 
@@ -70,6 +73,10 @@ class PickupInProgress(PickupError):
     """The PIN is correct, but another pickup of the same parcel is still open."""
 
 
+class UnlockLimitReached(PickupError):
+    pass
+
+
 class DoorUnavailable(PickupError):
     pass
 
@@ -93,6 +100,7 @@ class PickupService:
     """Guest pickup as an explicit session (UC4).
 
     verify (PIN)      -> opens the parcel's single ACTIVE session and unlocks the door.
+    unlock (token)    -> retries the unlock for that same session; no new session.
     confirm (token)   -> door closed, parcel gone: session COMPLETED, PIN invalidated.
 
     The PIN stays valid until collection, so a recipient is never locked out of
@@ -177,6 +185,31 @@ class PickupService:
                                                         compartment.compartment_id, locker_id), now)
         return UnlockResult(parcel.parcel_id, compartment.compartment_id,
                             compartment.compartment_number, token)
+
+    def retry_unlock(self, session_token: str) -> UnlockResult:
+        """Send the unlock again for the session the token names (the door did not open)."""
+        claims = self._claims(session_token)
+        now = self.clock()
+        try:
+            session = self.repo.lock_session(claims.session_id)
+            if session is None or session.status != PickupSessionStatus.ACTIVE \
+                    or _aware(session.expires_at) <= now:
+                raise PickupSessionRejected()
+            if session.unlock_count >= MAX_UNLOCKS_PER_SESSION:
+                raise UnlockLimitReached()
+            compartment = self.repo.lock_compartment(session.compartment_id)
+            session.unlock_count += 1
+            self.repo.commit()
+        except Exception:
+            self.repo.rollback()
+            raise
+        try:
+            self.door.unlock_compartment(locker_id=str(session.locker_id),
+                                         compartment_id=str(session.compartment_id))
+        except Exception as exc:
+            raise DoorUnavailable() from exc
+        return UnlockResult(session.parcel_id, session.compartment_id,
+                            compartment.compartment_number, session_token)
 
     def confirm_collection(self, terminal_locker_id: UUID, parcel_id: UUID, compartment_id: UUID,
                            session_token: str, door_closed: bool,
