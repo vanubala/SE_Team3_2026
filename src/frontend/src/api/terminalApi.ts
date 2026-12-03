@@ -45,7 +45,9 @@ async function handleResponse<T>(res: Response): Promise<T> {
       throw new TerminalApiError(msg, "NOT_FOUND");
     }
     if (res.status === 409) {
-      throw new TerminalApiError(msg, "CONFLICT");
+      throw new TerminalApiError(msg, "CONFLICT", {
+        retryAfterSeconds: data.retryAfterSeconds,
+      });
     }
     throw new TerminalApiError(msg, "NETWORK");
   }

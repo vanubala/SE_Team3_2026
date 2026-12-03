@@ -73,6 +73,14 @@ export function TerminalCodePage() {
           });
           return;
         }
+        if (err.code === "CONFLICT" && err.retryAfterSeconds !== undefined) {
+          const minutes = Math.max(1, Math.ceil(err.retryAfterSeconds / 60));
+          setFeedback({
+            severity: "warning",
+            message: `${err.message}. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+          });
+          return;
+        }
         const attempts =
           err.remainingAttempts !== undefined
             ? ` (${err.remainingAttempts} attempts remaining)`
