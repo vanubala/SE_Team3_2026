@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Navigate,
   useLocation,
@@ -10,6 +10,10 @@ import { terminalApi } from "../../api/terminalApi";
 import { DoorOpenStep } from "../../components/LockerTerminal/DoorOpen";
 import type { TerminalOutletContext } from "../../components/LockerTerminal/TerminalLayout";
 import { TerminalApiError, type TerminalMode } from "../../types/terminal";
+
+// A pickup door screen left untouched this long is cancelled, so the PIN is
+// not blocked until the 10-minute server expiry when the recipient walks away.
+const PICKUP_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
 
 interface DoorLocationState {
   mode: TerminalMode;
@@ -25,8 +29,38 @@ export function TerminalDoorPage() {
   const { lockerId, setFeedback } = useOutletContext<TerminalOutletContext>();
   const [loading, setLoading] = useState(false);
 
+  const [activity, setActivity] = useState(0);
+
   const state =
     (location.state as DoorLocationState | null) ?? savedPickupState(lockerId);
+  const pickupToken =
+    state?.mode === "PICKUP" ? state.pickupSessionToken : undefined;
+
+  const cancelPickup = useCallback(
+    async (message: string) => {
+      if (pickupToken) {
+        try {
+          await terminalApi.cancelPickup(pickupToken);
+        } catch {
+          // Unreachable server: the session still expires there on its own.
+        }
+      }
+      pickupSessionStore.clear();
+      setFeedback({ severity: "warning", message });
+      navigate("/terminal", { replace: true });
+    },
+    [pickupToken, setFeedback, navigate]
+  );
+
+  useEffect(() => {
+    if (!pickupToken) return;
+    const timer = window.setTimeout(() => {
+      void cancelPickup(
+        "Pickup cancelled after inactivity. Enter your code again to collect your parcel."
+      );
+    }, PICKUP_IDLE_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [pickupToken, activity, cancelPickup]);
 
   // Guard: if someone opens /terminal/door-open directly without unlocking a box first
   if (!state) {
@@ -50,6 +84,7 @@ export function TerminalDoorPage() {
 
   const handleRetryUnlock = async () => {
     if (loading || !state.pickupSessionToken) return;
+    setActivity((n) => n + 1);
     setLoading(true);
     setFeedback(null);
     try {
@@ -130,9 +165,15 @@ export function TerminalDoorPage() {
       parcelId={state.parcelId}
       loading={loading}
       onConfirmClose={handleConfirmClose}
-      onRetryUnlock={
-        state.mode === "PICKUP" && state.pickupSessionToken
-          ? handleRetryUnlock
+      onRetryUnlock={pickupToken ? handleRetryUnlock : undefined}
+      onCancel={
+        pickupToken
+          ? () => {
+              if (loading) return;
+              void cancelPickup(
+                "Pickup cancelled. Your code can be used again."
+              );
+            }
           : undefined
       }
     />

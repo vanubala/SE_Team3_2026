@@ -122,6 +122,10 @@ export const terminalApi = {
       pickupSessionToken,
     }),
 
+  // End the current pickup session without collecting; the PIN works again.
+  cancelPickup: (pickupSessionToken: string) =>
+    postJson<void>("/terminal/pickup/cancel", { pickupSessionToken }),
+
   confirmPickup: (
     parcelId: string,
     compartmentId: string,

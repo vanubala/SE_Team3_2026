@@ -19,6 +19,8 @@ interface DoorOpenStepProps {
   onConfirmClose: () => void;
   /** Pickup only: resend the unlock for the current session. */
   onRetryUnlock?: () => void;
+  /** Pickup only: end the session without collecting. */
+  onCancel?: () => void;
 }
 
 export function DoorOpenStep({
@@ -28,6 +30,7 @@ export function DoorOpenStep({
   loading,
   onConfirmClose,
   onRetryUnlock,
+  onCancel,
 }: DoorOpenStepProps) {
   const isPickup = mode === "PICKUP";
 
@@ -86,6 +89,20 @@ export function DoorOpenStep({
               sx={styles.retryButton}
             >
               Door didn't open? Try again
+            </Button>
+          )}
+
+          {onCancel && (
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              fullWidth
+              disabled={loading}
+              onClick={onCancel}
+              sx={styles.retryButton}
+            >
+              Cancel pickup
             </Button>
           )}
         </Box>
