@@ -31,6 +31,27 @@ export function TerminalDoorPage() {
     return <Navigate to="/terminal" replace />;
   }
 
+  const handleRetryUnlock = async () => {
+    if (loading || !state.pickupSessionToken) return;
+    setLoading(true);
+    setFeedback(null);
+    try {
+      await terminalApi.retryPickupUnlock(state.pickupSessionToken);
+      setFeedback({
+        severity: "success",
+        message: `Compartment #${state.compartmentNumber} unlocked again.`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof TerminalApiError
+          ? err.message
+          : "Failed to unlock the compartment.";
+      setFeedback({ severity: "error", message: msg });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleConfirmClose = async () => {
     if (loading) return;
     setLoading(true);
@@ -89,6 +110,11 @@ export function TerminalDoorPage() {
       parcelId={state.parcelId}
       loading={loading}
       onConfirmClose={handleConfirmClose}
+      onRetryUnlock={
+        state.mode === "PICKUP" && state.pickupSessionToken
+          ? handleRetryUnlock
+          : undefined
+      }
     />
   );
 }

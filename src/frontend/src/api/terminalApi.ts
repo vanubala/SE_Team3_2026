@@ -114,6 +114,12 @@ export const terminalApi = {
       pickupCode,
     }),
 
+  // Reopen the door for the current pickup session (door did not open).
+  retryPickupUnlock: (pickupSessionToken: string) =>
+    postJson<PickupVerifyResponse>("/terminal/pickup/unlock", {
+      pickupSessionToken,
+    }),
+
   confirmPickup: (
     parcelId: string,
     compartmentId: string,

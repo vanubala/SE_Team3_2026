@@ -17,6 +17,8 @@ interface DoorOpenStepProps {
   parcelId: string;
   loading: boolean;
   onConfirmClose: () => void;
+  /** Pickup only: resend the unlock for the current session. */
+  onRetryUnlock?: () => void;
 }
 
 export function DoorOpenStep({
@@ -25,6 +27,7 @@ export function DoorOpenStep({
   parcelId,
   loading,
   onConfirmClose,
+  onRetryUnlock,
 }: DoorOpenStepProps) {
   const isPickup = mode === "PICKUP";
 
@@ -72,6 +75,19 @@ export function DoorOpenStep({
           >
             {loading ? "Confirming..." : "Close Door"}
           </Button>
+
+          {onRetryUnlock && (
+            <Button
+              variant="text"
+              size="small"
+              fullWidth
+              disabled={loading}
+              onClick={onRetryUnlock}
+              sx={styles.retryButton}
+            >
+              Door didn't open? Try again
+            </Button>
+          )}
         </Box>
       </Stack>
     </Box>
@@ -132,5 +148,9 @@ const styles: Record<string, SxProps<Theme>> = {
     borderRadius: 2,
     textTransform: "none",
     color: "primary",
+  },
+  retryButton: {
+    mt: 1,
+    textTransform: "none",
   },
 };
