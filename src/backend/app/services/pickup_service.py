@@ -72,6 +72,10 @@ class CollectionConflict(PickupError):
 class PickupInProgress(PickupError):
     """The PIN is correct, but another pickup of the same parcel is still open."""
 
+    def __init__(self, retry_after_seconds: int):
+        super().__init__('A pickup of this parcel is already in progress')
+        self.retry_after_seconds = retry_after_seconds
+
 
 class UnlockLimitReached(PickupError):
     pass
@@ -153,9 +157,10 @@ class PickupService:
             state.failed_attempts, state.last_failed_at, state.locked_until = 0, None, None
             active = self.repo.lock_active_session(parcel.parcel_id)
             if active is not None:
-                if _aware(active.expires_at) > now:
+                expires_at = _aware(active.expires_at)
+                if expires_at > now:
                     self.repo.commit()
-                    raise PickupInProgress()
+                    raise PickupInProgress(math.ceil((expires_at - now).total_seconds()))
                 active.status, active.ended_at = PickupSessionStatus.EXPIRED, now
                 self.repo.flush()
             session = PickupSession(parcel_id=parcel.parcel_id, compartment_id=compartment.compartment_id,
@@ -166,7 +171,7 @@ class PickupService:
             except IntegrityError as exc:
                 # Another request opened a session first (uq_pickup_sessions_active_parcel).
                 self.repo.rollback()
-                raise PickupInProgress() from exc
+                raise PickupInProgress(int(PICKUP_SESSION_TTL.total_seconds())) from exc
             session_id = session.session_id
             self.repo.commit()
         except PickupError:

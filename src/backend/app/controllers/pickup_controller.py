@@ -90,8 +90,13 @@ def verify(
             "Invalid or expired pickup code",
             remainingAttempts=exc.remaining_attempts,
         )
-    except PickupInProgress:
-        return _error(409, "A pickup of this parcel is already in progress")
+    except PickupInProgress as exc:
+        return _error(
+            409,
+            "A pickup of this parcel is already in progress",
+            {"Retry-After": str(exc.retry_after_seconds)},
+            retryAfterSeconds=exc.retry_after_seconds,
+        )
     except DoorUnavailable:
         return _error(503, "The compartment could not be unlocked. Please try again.")
     return _unlock_response(response, result)

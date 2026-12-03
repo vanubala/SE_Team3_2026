@@ -370,6 +370,7 @@ def test_pin_cannot_start_a_second_pickup_while_one_is_in_progress(client, engin
         assert verify(client, world['locker']).status_code == 200
         r = verify(client, world['locker'])
     assert r.status_code == 409 and 'already in progress' in r.json()['message']
+    assert 590 <= r.json()['retryAfterSeconds'] <= 600 and r.headers['retry-after'] == str(r.json()['retryAfterSeconds'])
     assert r.headers['cache-control'] == 'no-store' and 'pickupSessionToken' not in r.json()
     assert caplog.text.count('UNLOCK') == 1
     assert sessions(engine) == [('ACTIVE', 1)]
@@ -417,7 +418,8 @@ def test_abandoned_session_expires_and_the_pin_works_again(client, engine, world
     use_clock(client, lambda: now['t'])
     old = verify(client, world['locker']).json()['pickupSessionToken']
     now['t'] = start + timedelta(minutes=9)
-    assert verify(client, world['locker']).status_code == 409
+    r = verify(client, world['locker'])
+    assert r.status_code == 409 and r.json()['retryAfterSeconds'] == 60
     now['t'] = start + timedelta(minutes=11)
     assert verify(client, world['locker']).status_code == 200
     assert sessions(engine) == [('EXPIRED', 1), ('ACTIVE', 1)]
