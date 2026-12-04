@@ -45,7 +45,9 @@ async function handleResponse<T>(res: Response): Promise<T> {
       throw new TerminalApiError(msg, "NOT_FOUND");
     }
     if (res.status === 409) {
-      throw new TerminalApiError(msg, "CONFLICT");
+      throw new TerminalApiError(msg, "CONFLICT", {
+        retryAfterSeconds: data.retryAfterSeconds,
+      });
     }
     throw new TerminalApiError(msg, "NETWORK");
   }
@@ -113,6 +115,18 @@ export const terminalApi = {
       lockerId,
       pickupCode,
     }),
+
+  // Reopen the door for the current pickup session (door did not open).
+  // The PIN is required again, so an abandoned door screen cannot reopen it.
+  retryPickupUnlock: (pickupSessionToken: string, pickupCode: string) =>
+    postJson<PickupVerifyResponse>("/terminal/pickup/unlock", {
+      pickupSessionToken,
+      pickupCode,
+    }),
+
+  // End the current pickup session without collecting; the PIN works again.
+  cancelPickup: (pickupSessionToken: string) =>
+    postJson<void>("/terminal/pickup/cancel", { pickupSessionToken }),
 
   confirmPickup: (
     parcelId: string,

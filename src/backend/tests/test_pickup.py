@@ -11,7 +11,7 @@ from app.config import Settings
 from app.db.models import Base, Compartment, Locker, Parcel, PickupCode, TerminalLockout, User
 from app.main import create_app
 from app.repositories.pickup_repository import PickupRepository
-from app.security.pickup_codes import PickupCodeHasher, PickupSession, PickupSessionTokens
+from app.security.pickup_codes import PickupCodeHasher, PickupSessionClaims, PickupSessionTokens
 from app.security.terminal_auth import TerminalTokenService
 from app.services import pickup_service
 from app.services.hardware import ConsoleDoorGateway
@@ -296,10 +296,10 @@ def test_collected_pin_can_be_issued_again(client, engine, world, settings):
 def test_confirm_requires_valid_session(client, world, settings):
     assert confirm(client, confirm_body(world, 'forged')).status_code == 401
     other = PickupSessionTokens(Settings(database_url='sqlite+pysqlite://', jwt_secret='other-secret-' + 'z' * 40))
-    forged = other.issue(PickupSession(world['parcel'], world['compartment'], world['locker']))
+    forged = other.issue(PickupSessionClaims(uuid4(), world['parcel'], world['compartment'], world['locker']))
     assert confirm(client, confirm_body(world, forged)).status_code == 401
     expired = PickupSessionTokens(settings).issue(
-        PickupSession(world['parcel'], world['compartment'], world['locker']),
+        PickupSessionClaims(uuid4(), world['parcel'], world['compartment'], world['locker']),
         now=datetime.now(timezone.utc) - timedelta(hours=1))
     assert confirm(client, confirm_body(world, expired)).status_code == 401
 
@@ -351,3 +351,153 @@ def test_pickup_code_is_never_echoed_in_validation_errors(client, world):
     r = client.post('/api/terminal/pickup/verify', json={'lockerId': 'bad', 'pickupCode': '999999'},
                     headers=terminal_header(world['locker']))
     assert '999999' not in r.text
+
+
+# --- Explicit pickup session: retrying a failed unlock vs. starting a second pickup ---
+
+def unlock(client, token, code=CODE):
+    return client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token, 'pickupCode': code})
+
+
+def cancel(client, token):
+    return client.post('/api/terminal/pickup/cancel', json={'pickupSessionToken': token})
+
+
+def sessions(engine):
+    from app.db.models import PickupSession
+    with Session(engine) as db:
+        return [(s.status, s.unlock_count) for s in db.scalars(select(PickupSession).order_by(PickupSession.started_at))]
+
+
+def test_pin_cannot_start_a_second_pickup_while_one_is_in_progress(client, engine, world, caplog):
+    with caplog.at_level(logging.INFO, logger='app.services.hardware'):
+        assert verify(client, world['locker']).status_code == 200
+        r = verify(client, world['locker'])
+    assert r.status_code == 409 and 'already in progress' in r.json()['message']
+    assert 590 <= r.json()['retryAfterSeconds'] <= 600 and r.headers['retry-after'] == str(r.json()['retryAfterSeconds'])
+    assert r.headers['cache-control'] == 'no-store' and 'pickupSessionToken' not in r.json()
+    assert caplog.text.count('UNLOCK') == 1
+    assert sessions(engine) == [('ACTIVE', 1)]
+    # A correct PIN is not a guess: it does not count towards the lockout.
+    assert load(engine, TerminalLockout, world['locker']).failed_attempts == 0
+
+
+def test_retry_reopens_the_door_for_the_same_session(client, engine, world, caplog):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    with caplog.at_level(logging.INFO, logger='app.services.hardware'):
+        r = unlock(client, token)
+    assert r.status_code == 200 and r.headers['cache-control'] == 'no-store'
+    assert r.json()['compartmentNumber'] == 4 and r.json()['pickupSessionToken'] == token
+    assert 'UNLOCK' in caplog.text
+    assert sessions(engine) == [('ACTIVE', 2)]
+    assert confirm(client, confirm_body(world, token)).status_code == 200
+    assert sessions(engine) == [('COMPLETED', 2)]
+
+
+def test_retry_is_limited_per_session(client, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    assert unlock(client, token).status_code == 200
+    assert unlock(client, token).status_code == 200
+    assert unlock(client, token).status_code == 409
+
+
+def test_retry_is_rejected_after_collection_or_with_a_forged_token(client, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    assert confirm(client, confirm_body(world, token)).status_code == 200
+    assert unlock(client, token).status_code == 401
+    assert unlock(client, 'forged').status_code == 401
+
+
+def test_failed_door_releases_the_session(client, engine, world):
+    use_broken_door(client)
+    assert verify(client, world['locker']).status_code == 503
+    client.app.dependency_overrides.clear()
+    assert verify(client, world['locker']).status_code == 200
+    assert sessions(engine) == [('CANCELLED', 1), ('ACTIVE', 1)]
+
+
+def test_abandoned_session_expires_and_the_pin_works_again(client, engine, world):
+    start = datetime.now(timezone.utc)
+    now = {'t': start}
+    use_clock(client, lambda: now['t'])
+    old = verify(client, world['locker']).json()['pickupSessionToken']
+    now['t'] = start + timedelta(minutes=9)
+    r = verify(client, world['locker'])
+    assert r.status_code == 409 and r.json()['retryAfterSeconds'] == 60
+    now['t'] = start + timedelta(minutes=11)
+    assert verify(client, world['locker']).status_code == 200
+    assert sessions(engine) == [('EXPIRED', 1), ('ACTIVE', 1)]
+    # The superseded session can neither reopen the door nor collect.
+    assert unlock(client, old).status_code == 401
+    assert confirm(client, confirm_body(world, old)).status_code == 401
+
+
+def test_token_for_an_ended_session_cannot_confirm(client, engine, world, settings):
+    from app.db.models import PickupSession
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    with Session(engine) as db:
+        db.scalar(select(PickupSession)).status = 'CANCELLED'; db.commit()
+    assert confirm(client, confirm_body(world, token)).status_code == 401
+    assert load(engine, Parcel, world['parcel']).status == 'READY_FOR_PICKUP'
+
+
+def test_database_allows_one_active_session_per_parcel(engine, world):
+    from sqlalchemy.exc import IntegrityError
+    from app.db.models import PickupSession
+    now = datetime.now(timezone.utc)
+    row = lambda status: PickupSession(parcel_id=world['parcel'], compartment_id=world['compartment'],
+                                       locker_id=world['locker'], status=status, unlock_count=1,
+                                       started_at=now, expires_at=now + timedelta(minutes=10))
+    with Session(engine) as db:
+        db.add_all([row('CANCELLED'), row('EXPIRED'), row('ACTIVE')]); db.commit()
+        db.add(row('ACTIVE'))
+        with pytest.raises(IntegrityError):
+            db.commit()
+
+
+def test_cancel_releases_the_pin_at_once(client, engine, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    r = cancel(client, token)
+    assert r.status_code == 204 and r.headers['cache-control'] == 'no-store'
+    assert cancel(client, token).status_code == 204  # cancelling twice is not an error
+    assert verify(client, world['locker']).status_code == 200
+    assert sessions(engine) == [('CANCELLED', 1), ('ACTIVE', 1)]
+
+
+def test_cancelled_session_can_neither_unlock_nor_collect(client, engine, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    assert cancel(client, token).status_code == 204
+    assert unlock(client, token).status_code == 401
+    assert confirm(client, confirm_body(world, token)).status_code == 401
+    assert load(engine, Parcel, world['parcel']).status == 'READY_FOR_PICKUP'
+
+
+def test_cancel_needs_the_session_token_and_an_open_session(client, world):
+    assert cancel(client, 'forged').status_code == 401
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    assert confirm(client, confirm_body(world, token)).status_code == 200
+    assert cancel(client, token).status_code == 401
+
+
+def test_retry_needs_the_pin_again(client, engine, world, caplog):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    # Someone at an abandoned door screen has the token but not the PIN.
+    no_pin = client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token})
+    assert no_pin.status_code == 400
+    with caplog.at_level(logging.INFO, logger='app.services.hardware'):
+        r = unlock(client, token, OTHER_CODE)
+    assert r.status_code == 401 and r.json()['remainingAttempts'] == 4
+    assert 'UNLOCK' not in caplog.text
+    assert sessions(engine) == [('ACTIVE', 1)]
+    assert unlock(client, token).status_code == 200
+    assert load(engine, TerminalLockout, world['locker']).failed_attempts == 0
+
+
+def test_wrong_pins_at_retry_lock_the_terminal(client, world):
+    token = verify(client, world['locker']).json()['pickupSessionToken']
+    for _ in range(4):
+        assert unlock(client, token, OTHER_CODE).status_code == 401
+    assert unlock(client, token, OTHER_CODE).status_code == 423
+    # Locked: even the right PIN is refused, at /unlock and at /verify.
+    assert unlock(client, token).status_code == 423
+    assert verify(client, world['locker']).status_code == 423

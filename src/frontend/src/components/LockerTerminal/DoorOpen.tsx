@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Box,
   Button,
@@ -5,6 +6,7 @@ import {
   CardContent,
   Divider,
   Stack,
+  TextField,
   Typography,
   type SxProps,
   type Theme,
@@ -17,6 +19,10 @@ interface DoorOpenStepProps {
   parcelId: string;
   loading: boolean;
   onConfirmClose: () => void;
+  /** Pickup only: resend the unlock for the current session; needs the PIN again. */
+  onRetryUnlock?: (pickupCode: string) => void;
+  /** Pickup only: end the session without collecting. */
+  onCancel?: () => void;
 }
 
 export function DoorOpenStep({
@@ -25,8 +31,19 @@ export function DoorOpenStep({
   parcelId,
   loading,
   onConfirmClose,
+  onRetryUnlock,
+  onCancel,
 }: DoorOpenStepProps) {
   const isPickup = mode === "PICKUP";
+  const [askPin, setAskPin] = useState(false);
+  const [retryPin, setRetryPin] = useState("");
+
+  const submitRetry = () => {
+    if (!onRetryUnlock || retryPin.length !== 6) return;
+    onRetryUnlock(retryPin);
+    setRetryPin("");
+    setAskPin(false);
+  };
 
   return (
     <Box>
@@ -72,6 +89,72 @@ export function DoorOpenStep({
           >
             {loading ? "Confirming..." : "Close Door"}
           </Button>
+
+          {onRetryUnlock && !askPin && (
+            <Button
+              variant="text"
+              size="small"
+              fullWidth
+              disabled={loading}
+              onClick={() => setAskPin(true)}
+              sx={styles.retryButton}
+            >
+              Door didn't open? Try again
+            </Button>
+          )}
+
+          {onRetryUnlock && askPin && (
+            <Box
+              component="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitRetry();
+              }}
+              sx={styles.retryForm}
+            >
+              <TextField
+                fullWidth
+                autoFocus
+                size="small"
+                label="Enter your PIN again"
+                value={retryPin}
+                disabled={loading}
+                onChange={(e) =>
+                  setRetryPin(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                slotProps={{
+                  htmlInput: {
+                    inputMode: "numeric",
+                    style: { textAlign: "center", letterSpacing: "0.25em" },
+                  },
+                }}
+              />
+              <Button
+                type="submit"
+                variant="contained"
+                size="small"
+                fullWidth
+                disabled={loading || retryPin.length !== 6}
+                sx={styles.retryButton}
+              >
+                Unlock again
+              </Button>
+            </Box>
+          )}
+
+          {onCancel && (
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              fullWidth
+              disabled={loading}
+              onClick={onCancel}
+              sx={styles.retryButton}
+            >
+              Cancel pickup
+            </Button>
+          )}
         </Box>
       </Stack>
     </Box>
@@ -132,5 +215,12 @@ const styles: Record<string, SxProps<Theme>> = {
     borderRadius: 2,
     textTransform: "none",
     color: "primary",
+  },
+  retryButton: {
+    mt: 1,
+    textTransform: "none",
+  },
+  retryForm: {
+    mt: 2,
   },
 };

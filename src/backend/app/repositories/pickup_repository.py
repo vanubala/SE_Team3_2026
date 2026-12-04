@@ -4,8 +4,8 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
-from app.db.models import (Compartment, Locker, Parcel, ParcelStatus, PickupCode,
-                           TerminalLockout)
+from app.db.models import (Compartment, Locker, Parcel, ParcelStatus, PickupCode, PickupSession,
+                           PickupSessionStatus, TerminalLockout)
 
 
 class PickupRepository:
@@ -17,6 +17,9 @@ class PickupRepository:
 
     def rollback(self) -> None:
         self.db.rollback()
+
+    def flush(self) -> None:
+        self.db.flush()
 
     def find_locker(self, locker_id: UUID) -> Locker | None:
         return self.db.get(Locker, locker_id)
@@ -59,3 +62,19 @@ class PickupRepository:
     def lock_compartment(self, compartment_id: UUID) -> Compartment | None:
         return self.db.scalars(select(Compartment).where(Compartment.compartment_id == compartment_id)
                                .with_for_update().execution_options(populate_existing=True)).first()
+
+    def lock_active_session(self, parcel_id: UUID) -> PickupSession | None:
+        return self.db.scalars(select(PickupSession)
+                               .where(PickupSession.parcel_id == parcel_id,
+                                      PickupSession.status == PickupSessionStatus.ACTIVE)
+                               .with_for_update().execution_options(populate_existing=True)).first()
+
+    def lock_session(self, session_id: UUID) -> PickupSession | None:
+        return self.db.scalars(select(PickupSession).where(PickupSession.session_id == session_id)
+                               .with_for_update().execution_options(populate_existing=True)).first()
+
+    def add_session(self, session: PickupSession) -> None:
+        """Insert now, so a concurrent second session for the parcel fails on
+        uq_pickup_sessions_active_parcel instead of at commit."""
+        self.db.add(session)
+        self.db.flush()

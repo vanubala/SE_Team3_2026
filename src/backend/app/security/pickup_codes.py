@@ -5,9 +5,12 @@
   alone does not reveal live PINs, while the terminal can still look a PIN up
   in a single indexed query (NFR_03). This must stay byte-for-byte identical
   to UC3's ``PickupCodeIssuer.hash_code``.
-* A successful verify returns a short-lived signed pickup session token. The
-  terminal must present it to confirm collection, so knowing a parcel ID is
-  not enough to mark a parcel collected or free its compartment.
+* A successful verify opens a pickup session (``pickup_sessions`` row) and
+  returns a short-lived signed token naming it. The terminal presents the
+  token to retry the unlock or to confirm collection, so knowing a parcel ID
+  is not enough to open a door, mark a parcel collected or free a compartment.
+  The signature proves the token was issued here; the row decides whether the
+  session is still the active one.
 """
 import hashlib
 import hmac
@@ -40,7 +43,8 @@ class InvalidPickupSession(Exception):
 
 
 @dataclass(frozen=True)
-class PickupSession:
+class PickupSessionClaims:
+    session_id: UUID
     parcel_id: UUID
     compartment_id: UUID
     locker_id: UUID
@@ -51,10 +55,11 @@ class PickupSessionTokens:
         self._secret = settings.jwt_secret.get_secret_value()
         self._issuer = settings.jwt_issuer
 
-    def issue(self, session: PickupSession, now: datetime | None = None) -> str:
+    def issue(self, session: PickupSessionClaims, now: datetime | None = None) -> str:
         now = now or datetime.now(timezone.utc)
         return jwt.encode(
             {
+                'sid': str(session.session_id),
                 'sub': str(session.parcel_id),
                 'cmp': str(session.compartment_id),
                 'lkr': str(session.locker_id),
@@ -67,7 +72,7 @@ class PickupSessionTokens:
             algorithm='HS256',
         )
 
-    def verify(self, token: str) -> PickupSession:
+    def verify(self, token: str) -> PickupSessionClaims:
         try:
             claims = jwt.decode(
                 token,
@@ -75,9 +80,10 @@ class PickupSessionTokens:
                 algorithms=['HS256'],
                 issuer=self._issuer,
                 audience=_SESSION_AUDIENCE,
-                options={'require': ['sub', 'cmp', 'lkr', 'iss', 'aud', 'iat', 'exp']},
+                options={'require': ['sid', 'sub', 'cmp', 'lkr', 'iss', 'aud', 'iat', 'exp']},
             )
-            return PickupSession(UUID(claims['sub']), UUID(claims['cmp']), UUID(claims['lkr']))
+            return PickupSessionClaims(UUID(claims['sid']), UUID(claims['sub']), UUID(claims['cmp']),
+                                       UUID(claims['lkr']))
         except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError) as exc:
             raise InvalidPickupSession() from exc
 

@@ -5,6 +5,7 @@ import {
   useOutletContext,
   useParams,
 } from "react-router-dom";
+import { pickupSessionStore } from "../../api/pickupSessionStore";
 import { terminalApi } from "../../api/terminalApi";
 import { CodeEntryStep } from "../../components/LockerTerminal/CodeEntry";
 import type { TerminalOutletContext } from "../../components/LockerTerminal/TerminalLayout";
@@ -42,6 +43,13 @@ export function TerminalCodePage() {
     try {
       if (mode === "PICKUP") {
         const res = await terminalApi.verifyPickupPin(lockerId, code.trim());
+        pickupSessionStore.save({
+          lockerId,
+          parcelId: res.parcelId,
+          compartmentId: res.compartmentId,
+          compartmentNumber: res.compartmentNumber,
+          pickupSessionToken: res.pickupSessionToken,
+        });
         navigate("/terminal/door-open", {
           state: {
             mode,
@@ -70,6 +78,14 @@ export function TerminalCodePage() {
             severity: "error",
             message:
               "Terminal locked for 15 minutes due to 5 failed PIN attempts.",
+          });
+          return;
+        }
+        if (err.code === "CONFLICT" && err.retryAfterSeconds !== undefined) {
+          const minutes = Math.max(1, Math.ceil(err.retryAfterSeconds / 60));
+          setFeedback({
+            severity: "warning",
+            message: `${err.message}. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
           });
           return;
         }

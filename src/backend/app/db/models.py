@@ -147,3 +147,39 @@ class TerminalLockout(Base):
     failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text('0'))
     last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PickupSessionStatus(StrEnum):
+    ACTIVE = 'ACTIVE'
+    COMPLETED = 'COMPLETED'
+    CANCELLED = 'CANCELLED'
+    EXPIRED = 'EXPIRED'
+
+
+ACTIVE_PICKUP_SESSION = "status = 'ACTIVE'"
+
+
+class PickupSession(Base):
+    """One guest pickup in progress (UC4, NFR_02).
+
+    A correct PIN opens a session; the PIN stays valid but cannot open a second
+    session for the same parcel while this one is ACTIVE. A door that fails to
+    open, an expiry, or a confirmed collection ends the session.
+    """
+    __tablename__ = 'pickup_sessions'
+    __table_args__ = (
+        CheckConstraint("status IN ('ACTIVE','COMPLETED','CANCELLED','EXPIRED')",
+                        name='ck_pickup_sessions_status'),
+        CheckConstraint('unlock_count >= 0', name='ck_pickup_sessions_unlock_count'),
+        Index('uq_pickup_sessions_active_parcel', 'parcel_id', unique=True,
+              postgresql_where=text(ACTIVE_PICKUP_SESSION), sqlite_where=text(ACTIVE_PICKUP_SESSION)),
+    )
+    session_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    parcel_id: Mapped[UUID] = mapped_column(ForeignKey('parcels.parcel_id'))
+    compartment_id: Mapped[UUID] = mapped_column(ForeignKey('compartments.compartment_id'))
+    locker_id: Mapped[UUID] = mapped_column(ForeignKey('lockers.locker_id'))
+    status: Mapped[str] = mapped_column(String(20))
+    unlock_count: Mapped[int] = mapped_column(Integer, server_default=text('0'))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
