@@ -1,5 +1,5 @@
 """Sizes, used by registration and assignment."""
-from app.db.models import SizeCategory
+from app.domain.enums import SizeCategory
 from app.services.parcel_errors import InvalidParcelData
 
 SIZE_RANK = {size: rank for rank, size in enumerate(SizeCategory)}

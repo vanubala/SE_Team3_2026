@@ -6,7 +6,7 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.repositories.unit_of_work import UnitOfWork
+from app.repositories.unit_of_work import SqlUnitOfWork
 from app.security.dependencies import require_courier
 from app.security.tokens import Principal
 from app.services.assignment_service import AssignmentService
@@ -18,12 +18,12 @@ def current_courier(principal: Annotated[Principal, Depends(require_courier)]) -
     return principal.user_id
 
 
-def unit_of_work(db: Annotated[Session, Depends(get_db)]) -> UnitOfWork:
-    return UnitOfWork(db)
+def unit_of_work(db: Annotated[Session, Depends(get_db)]) -> SqlUnitOfWork:
+    return SqlUnitOfWork(db)
 
 
 Courier = Annotated[UUID, Depends(current_courier)]
-Work = Annotated[UnitOfWork, Depends(unit_of_work)]
+Work = Annotated[SqlUnitOfWork, Depends(unit_of_work)]
 
 
 def registration_service(uow: Work, request: Request) -> RegistrationService:

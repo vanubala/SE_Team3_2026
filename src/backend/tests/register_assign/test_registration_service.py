@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy.exc import IntegrityError, OperationalError
 
+from app.db import models
+from app.schemas.parcels import iso_utc
 from app.services.parcel_errors import DuplicateTrackingNumber, InvalidParcelData
 from app.services.registration_service import ParcelForm, RegistrationService
 from register_assign.support import NAMESPACE, NOW, TOMORROW, add_locker, uid
@@ -31,11 +33,11 @@ def form(**changes) -> ParcelForm:
 def test_registers_a_valid_parcel_as_registered_without_pickup_deadline(uow):
     parcel = service(uow).register_parcel(COURIER_1, form())
 
-    saved = uow.parcels.find_by_id(parcel.parcel_id)
+    saved = uow.session.get(models.Parcel, parcel.parcel_id)
     assert saved.status == "REGISTERED"
     assert saved.tracking_number == "LU-987654321"
     assert saved.registered_by_courier_id == COURIER_1
-    assert saved.registered_at.replace(tzinfo=NOW.tzinfo) == NOW
+    assert iso_utc(saved.registered_at) == iso_utc(NOW)  # SQLite returns it without a time zone
     assert saved.pickup_deadline is None
 
 

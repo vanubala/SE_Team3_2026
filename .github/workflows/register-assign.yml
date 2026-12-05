@@ -47,6 +47,6 @@ jobs:
           app/controllers/parcel_dependencies.py app/controllers/parcel_http_errors.py
           app/schemas/parcels.py app/services/registration_service.py app/services/assignment_service.py
           app/services/sizes.py app/services/parcel_errors.py app/repositories/parcel_repository.py
-          app/repositories/locker_repository.py app/repositories/unit_of_work.py tests/register_assign
+          app/repositories/locker_repository.py app/repositories/unit_of_work.py app/domain tests/register_assign
       - name: Run all backend tests
         run: python -m pytest -q --cov=app --cov-branch --cov-report=term-missing

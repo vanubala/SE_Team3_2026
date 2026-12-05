@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 from app.config import Settings
 from app.db.models import Base, User
 from app.main import create_app
-from app.repositories.unit_of_work import UnitOfWork
+from app.repositories.unit_of_work import SqlUnitOfWork
 from register_assign.support import COURIERS, JWT_SECRET, NAMESPACE, POSTGRESQL_URL, add_locker, uid
 
 DATABASES = ["sqlite"] + ([pytest.param("postgresql", marks=pytest.mark.postgres)] if POSTGRESQL_URL else [])
@@ -50,8 +50,8 @@ def session(engine):
 
 
 @pytest.fixture
-def uow(session) -> UnitOfWork:
-    return UnitOfWork(session)
+def uow(session) -> SqlUnitOfWork:
+    return SqlUnitOfWork(session)
 
 
 @pytest.fixture

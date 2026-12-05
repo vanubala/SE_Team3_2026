@@ -1,10 +1,14 @@
 """Repository tests on the database."""
-from app.db.models import Parcel
+import pytest
+from sqlalchemy.exc import OperationalError
+
+from app.db import models
+from app.domain.records import Parcel
 from register_assign.support import NOW, add_locker, uid
 
 
 def add_parcel(session, parcel="p-1", status="REGISTERED", courier="courier-1", tracking_number="LU-1"):
-    session.add(Parcel(
+    session.add(models.Parcel(
         parcel_id=uid(parcel), tracking_number=tracking_number, size_category="SMALL", status=status,
         registered_by_courier_id=uid(courier), recipient_contact="recipient@example.lu", registered_at=NOW,
     ))
@@ -66,3 +70,15 @@ def test_save_reports_a_tracking_number_that_is_already_taken(uow, session):
 
     assert uow.parcels.save(same_number) is False
     assert uow.parcels.find_by_id(uid("p-2")) is None
+
+
+def test_a_failed_commit_is_rolled_back_and_raised(uow, belval, session, monkeypatch):
+    def lost_connection():
+        raise OperationalError("COMMIT", None, Exception("connection lost"))
+
+    monkeypatch.setattr(session, "commit", lost_connection)
+
+    with pytest.raises(OperationalError), uow:
+        assert uow.lockers.reserve_compartment(belval, uid("comp-04")) is True
+
+    assert uow.lockers.find_compartment(uid("comp-04")).status == "AVAILABLE"

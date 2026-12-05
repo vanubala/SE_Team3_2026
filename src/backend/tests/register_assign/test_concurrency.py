@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Compartment, Locker, Parcel
 from app.repositories.locker_repository import LockerRepository
-from app.repositories.unit_of_work import UnitOfWork
+from app.repositories.unit_of_work import SqlUnitOfWork
 from app.services.assignment_service import AssignmentService
 from app.services.parcel_errors import CompartmentTaken, DuplicateTrackingNumber, ParcelNotRegistered
 from app.services.registration_service import ParcelForm, RegistrationService
@@ -26,8 +26,8 @@ def pg_engine(engine):
     return engine
 
 
-def new_uow(engine) -> UnitOfWork:
-    return UnitOfWork(Session(engine, expire_on_commit=False))
+def new_uow(engine) -> SqlUnitOfWork:
+    return SqlUnitOfWork(Session(engine, expire_on_commit=False))
 
 
 def register(engine, tracking_number: str) -> uuid.UUID:
@@ -69,13 +69,13 @@ def run_at_once(jobs):
 
 def slow_commit(monkeypatch, seconds=0.3):
     """Delays each commit a little, so the other requests reach their UPDATE while the lock is held."""
-    real_commit = UnitOfWork.commit
+    real_commit = SqlUnitOfWork.commit
 
     def commit(self):
         time.sleep(seconds)
         real_commit(self)
 
-    monkeypatch.setattr(UnitOfWork, "commit", commit)
+    monkeypatch.setattr(SqlUnitOfWork, "commit", commit)
 
 
 def test_second_reservation_waits_for_the_first_and_then_changes_nothing(pg_engine, belval):
