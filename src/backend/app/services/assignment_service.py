@@ -1,8 +1,9 @@
 """Compartment assignment (UC2, FR_04, NFR_04)."""
+from dataclasses import replace
 from uuid import UUID
 
-from app.db.models import Compartment, Locker, Parcel
 from app.domain.enums import CompartmentStatus, LockerStatus, ParcelStatus, SizeCategory
+from app.domain.records import Compartment, Locker, Parcel
 from app.repositories.unit_of_work import UnitOfWork
 from app.services.parcel_errors import (
     CompartmentNotFound,
@@ -87,7 +88,10 @@ class AssignmentService:
                 raise CompartmentTaken("Compartment no longer available")
             if not self.uow.parcels.update_assignment(parcel_id, compartment_id):
                 raise ParcelNotRegistered("Parcel is not waiting for a compartment")
-        return parcel, compartment
+        return (
+            replace(parcel, status=ParcelStatus.ASSIGNED, compartment_id=compartment_id),
+            replace(compartment, status=CompartmentStatus.RESERVED),
+        )
 
     def _check_locker_in_service(self, locker_id: UUID) -> None:
         if self.get_locker(locker_id).operational_status != LockerStatus.ONLINE:

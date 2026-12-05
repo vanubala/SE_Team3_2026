@@ -3,7 +3,8 @@ from uuid import UUID
 
 import pytest
 
-from app.db.models import Compartment, Locker, Parcel
+from app.db import models
+from app.domain.records import Compartment, Locker, Parcel
 from app.services.assignment_service import AssignmentService
 from app.services.parcel_errors import (
     CompartmentNotFound,
@@ -34,6 +35,16 @@ class MockedUnitOfWork:
 
     def __exit__(self, exc_type, exc, traceback):
         self.outcome = "rolled back" if exc_type else "committed"
+
+
+def registered_parcel(parcel_id) -> Parcel:
+    return Parcel(parcel_id=parcel_id, tracking_number="LU-1", size_category="SMALL", status="REGISTERED",
+                  registered_by_courier_id=COURIER, recipient_contact="recipient@example.lu", registered_at=NOW)
+
+
+def locker(locker_id, status) -> Locker:
+    return Locker(locker_id=locker_id, name="Belval Plaza Station", address="1 Avenue du Swing, Belval",
+                  opening_hours="24/7", operational_status=status)
 
 
 def register(uow, tracking_number="LU-1", size="MEDIUM", courier_id=COURIER) -> UUID:
@@ -99,7 +110,7 @@ def test_assigns_the_parcel_and_reserves_the_compartment(uow, belval):
 
     assert parcel.status == "ASSIGNED"
     assert parcel.compartment_id == uid("comp-04")
-    saved = uow.lockers.find_compartment(uid("comp-04"))
+    saved = uow.session.get(models.Compartment, uid("comp-04"))
     assert saved.status == "RESERVED"
     assert saved.version == 1
 
@@ -165,10 +176,8 @@ def test_compartment_taken_between_check_and_reservation():
     # Mocked storage: the compartment is taken after the check.
     parcel_id, locker_id, compartment_id = uid("p-1"), uid("loc-1"), uid("comp-1")
     uow = MockedUnitOfWork()
-    uow.parcels.find_by_id.return_value = Parcel(
-        parcel_id=parcel_id, status="REGISTERED", size_category="SMALL", registered_by_courier_id=COURIER
-    )
-    uow.lockers.find_locker.return_value = Locker(locker_id=locker_id, operational_status="ONLINE")
+    uow.parcels.find_by_id.return_value = registered_parcel(parcel_id)
+    uow.lockers.find_locker.return_value = locker(locker_id, "ONLINE")
     uow.lockers.find_compartment.return_value = Compartment(
         compartment_id=compartment_id, locker_id=locker_id, compartment_number=1, size_category="SMALL",
         status="AVAILABLE",
@@ -186,12 +195,10 @@ def test_compartment_taken_between_check_and_reservation():
 def test_station_taken_out_of_service_between_check_and_reservation():
     parcel_id, locker_id, compartment_id = uid("p-1"), uid("loc-1"), uid("comp-1")
     uow = MockedUnitOfWork()
-    uow.parcels.find_by_id.return_value = Parcel(
-        parcel_id=parcel_id, status="REGISTERED", size_category="SMALL", registered_by_courier_id=COURIER
-    )
+    uow.parcels.find_by_id.return_value = registered_parcel(parcel_id)
     uow.lockers.find_locker.side_effect = [
-        Locker(locker_id=locker_id, operational_status="ONLINE"),
-        Locker(locker_id=locker_id, operational_status="OFFLINE"),
+        locker(locker_id, "ONLINE"),
+        locker(locker_id, "OFFLINE"),
     ]
     uow.lockers.find_compartment.return_value = Compartment(
         compartment_id=compartment_id, locker_id=locker_id, compartment_number=1, size_category="SMALL",

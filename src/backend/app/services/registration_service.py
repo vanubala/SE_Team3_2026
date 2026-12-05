@@ -5,8 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from app.db.models import Parcel
 from app.domain.enums import ParcelStatus
+from app.domain.records import Parcel
 from app.repositories.unit_of_work import UnitOfWork
 from app.services.parcel_errors import DuplicateTrackingNumber, InvalidParcelData
 from app.services.sizes import parse_size

@@ -8,11 +8,33 @@ from uuid import UUID
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
-from app.db.models import Compartment, CompartmentStatus, Locker, LockerStatus, Parcel, ParcelStatus
+from app.db.models import Compartment, Locker, Parcel
+from app.domain import records
+from app.domain.enums import CompartmentStatus, LockerStatus, ParcelStatus, SizeCategory
 
 # Parcels that still hold their compartment. An EXPIRED parcel stays inside until a
 # courier retrieves it, so it blocks restoring the compartment to AVAILABLE.
 ACTIVE_PARCEL_STATUSES = (ParcelStatus.ASSIGNED, ParcelStatus.READY_FOR_PICKUP, ParcelStatus.EXPIRED)
+
+
+def to_locker(row: Locker) -> records.Locker:
+    return records.Locker(
+        locker_id=row.locker_id,
+        name=row.name,
+        address=row.address,
+        opening_hours=row.opening_hours,
+        operational_status=LockerStatus(row.operational_status),
+    )
+
+
+def to_compartment(row: Compartment) -> records.Compartment:
+    return records.Compartment(
+        compartment_id=row.compartment_id,
+        locker_id=row.locker_id,
+        compartment_number=row.compartment_number,
+        size_category=SizeCategory(row.size_category),
+        status=CompartmentStatus(row.status),
+    )
 
 
 class LockerRepository:
@@ -20,30 +42,34 @@ class LockerRepository:
         self.session = session
 
     # Reading (UC2, UC5) ----------------------------------------------------------
+    # find_locker, find_all_lockers, find_compartment and find_all_compartments return records for registration
+    # and assignment; find_all_with_compartments returns ORM objects for the admin module.
 
-    def find_locker(self, locker_id: UUID) -> Locker | None:
+    def find_locker(self, locker_id: UUID) -> records.Locker | None:
         # populate_existing: read the row again, so a status change committed in the meantime is seen.
-        return self.session.get(Locker, locker_id, populate_existing=True)
+        row = self.session.get(Locker, locker_id, populate_existing=True)
+        return None if row is None else to_locker(row)
 
-    def find_all_lockers(self) -> list[Locker]:
+    def find_all_lockers(self) -> list[records.Locker]:
         query = select(Locker).order_by(Locker.name, Locker.locker_id)
-        return list(self.session.scalars(query))
+        return [to_locker(row) for row in self.session.scalars(query)]
 
     def find_all_with_compartments(self) -> list[Locker]:
         """Every locker with its compartments, in two queries whatever the number of lockers."""
         query = select(Locker).options(selectinload(Locker.compartments)).order_by(Locker.name, Locker.locker_id)
         return list(self.session.scalars(query))
 
-    def find_compartment(self, compartment_id: UUID) -> Compartment | None:
-        return self.session.get(Compartment, compartment_id)
+    def find_compartment(self, compartment_id: UUID) -> records.Compartment | None:
+        row = self.session.get(Compartment, compartment_id)
+        return None if row is None else to_compartment(row)
 
-    def find_all_compartments(self, locker_id: UUID) -> list[Compartment]:
+    def find_all_compartments(self, locker_id: UUID) -> list[records.Compartment]:
         query = (
             select(Compartment)
             .where(Compartment.locker_id == locker_id)
             .order_by(Compartment.compartment_number)
         )
-        return list(self.session.scalars(query))
+        return [to_compartment(row) for row in self.session.scalars(query)]
 
     def has_active_parcel(self, compartment_id: UUID) -> bool:
         query = select(Parcel.parcel_id).where(

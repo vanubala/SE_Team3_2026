@@ -2,12 +2,13 @@
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from app.db.models import Parcel
+from app.db import models
+from app.domain.records import Parcel
 from register_assign.support import NOW, add_locker, uid
 
 
 def add_parcel(session, parcel="p-1", status="REGISTERED", courier="courier-1", tracking_number="LU-1"):
-    session.add(Parcel(
+    session.add(models.Parcel(
         parcel_id=uid(parcel), tracking_number=tracking_number, size_category="SMALL", status=status,
         registered_by_courier_id=uid(courier), recipient_contact="recipient@example.lu", registered_at=NOW,
     ))
