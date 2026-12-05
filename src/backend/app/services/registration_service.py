@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from app.domain.enums import ParcelStatus
-from app.domain.records import Parcel
-from app.repositories.unit_of_work import UnitOfWork
+from app.domain.interfaces import UnitOfWork
+from app.domain.records import Parcel, ParcelSummary
 from app.services.parcel_errors import DuplicateTrackingNumber, InvalidParcelData
 from app.services.sizes import parse_size
 
@@ -65,7 +65,7 @@ class RegistrationService:
                 raise DuplicateTrackingNumber(DUPLICATE_MESSAGE)
         return parcel
 
-    def list_parcels(self, courier_id: uuid.UUID, status: str | None = None) -> list[Parcel]:
+    def list_parcels(self, courier_id: uuid.UUID, status: str | None = None) -> list[ParcelSummary]:
         """Returns the parcels registered by this courier, oldest first, optionally filtered by status.
         Raises InvalidParcelData for an unknown status."""
         if status is not None and status not in tuple(ParcelStatus):

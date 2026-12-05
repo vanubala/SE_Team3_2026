@@ -1,11 +1,11 @@
-"""The repositories of one request, for parcel registration and assignment."""
+"""SQLAlchemy unit of work for parcel registration and assignment (interface: app/domain/interfaces.py)."""
 from sqlalchemy.orm import Session
 
 from app.repositories.locker_repository import LockerRepository
 from app.repositories.parcel_repository import ParcelRepository
 
 
-class UnitOfWork:
+class SqlUnitOfWork:
     """Repositories of one request on one session. Changes made inside `with uow:` are committed together when
     the block ends, or rolled back if it raises."""
 
@@ -14,7 +14,7 @@ class UnitOfWork:
         self.parcels = ParcelRepository(session)
         self.lockers = LockerRepository(session)
 
-    def __enter__(self) -> "UnitOfWork":
+    def __enter__(self) -> "SqlUnitOfWork":
         return self
 
     def __exit__(self, exc_type, exc, traceback) -> None:
