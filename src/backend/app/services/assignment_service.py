@@ -1,7 +1,8 @@
 """Compartment assignment (UC2, FR_04, NFR_04)."""
 from uuid import UUID
 
-from app.db.models import Compartment, CompartmentStatus, Locker, LockerStatus, Parcel, ParcelStatus, SizeCategory
+from app.db.models import Compartment, Locker, Parcel
+from app.domain.enums import CompartmentStatus, LockerStatus, ParcelStatus, SizeCategory
 from app.repositories.unit_of_work import UnitOfWork
 from app.services.parcel_errors import (
     CompartmentNotFound,

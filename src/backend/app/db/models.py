@@ -5,6 +5,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index, Integer,
                         String, Text, UniqueConstraint, Uuid, func, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+# Defined in app/domain/enums.py, so the services need not import this module. Re-exported for existing imports.
+from app.domain.enums import CompartmentStatus, LockerStatus, ParcelStatus, SizeCategory  # noqa: F401
 
 
 class Base(DeclarativeBase):
@@ -14,33 +16,6 @@ class Base(DeclarativeBase):
 class Role(StrEnum):
     COURIER = 'COURIER'
     ADMIN = 'ADMIN'
-
-
-class SizeCategory(StrEnum):
-    SMALL = 'SMALL'
-    MEDIUM = 'MEDIUM'
-    LARGE = 'LARGE'
-
-
-class LockerStatus(StrEnum):
-    ONLINE = 'ONLINE'
-    OFFLINE = 'OFFLINE'
-    MAINTENANCE = 'MAINTENANCE'
-
-
-class CompartmentStatus(StrEnum):
-    AVAILABLE = 'AVAILABLE'
-    RESERVED = 'RESERVED'
-    OCCUPIED = 'OCCUPIED'
-    MAINTENANCE = 'MAINTENANCE'
-
-
-class ParcelStatus(StrEnum):
-    REGISTERED = 'REGISTERED'
-    ASSIGNED = 'ASSIGNED'
-    READY_FOR_PICKUP = 'READY_FOR_PICKUP'
-    COLLECTED = 'COLLECTED'
-    EXPIRED = 'EXPIRED'
 
 
 class User(Base):
