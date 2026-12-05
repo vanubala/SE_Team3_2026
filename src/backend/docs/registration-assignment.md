@@ -9,8 +9,17 @@ Parcel registration and compartment assignment for couriers: FR_02, FR_03, FR_04
 | Controllers | `app/controllers/registration_controller.py`, `assignment_controller.py`, `parcel_dependencies.py`, `parcel_http_errors.py` |
 | Schemas | `app/schemas/parcels.py` |
 | Services | `app/services/registration_service.py`, `assignment_service.py`, `sizes.py`, `parcel_errors.py` |
+| Domain | `app/domain/records.py`, `interfaces.py`, `enums.py` |
 | Repositories | `app/repositories/parcel_repository.py`, `locker_repository.py`, `unit_of_work.py` |
 | Tests | `tests/register_assign/` |
+
+## Layers and transactions
+
+- For storage, the services only know `app/domain`: the records (`Parcel`, `ParcelSummary`, `Locker`, `Compartment`), the storage interfaces and the enums. They do not import SQLAlchemy; `test_layers.py` checks this.
+- The repository functions they call turn database rows into records, so no SQLAlchemy object reaches these services or their routes.
+- `SqlUnitOfWork` gives the repositories of one request one session. Changes made inside `with uow:` are committed together when the block ends, or rolled back if it raises. The services do not call `commit` or `rollback` themselves. The one other rollback is in `ParcelRepository.save`: after a failed insert, PostgreSQL accepts no further query until the transaction is rolled back, and `save` must then check whether the tracking number was taken.
+- Service tests that need a state the database cannot be put in (a compartment taken between the check and the reservation) use a mocked unit of work.
+- Trade-off: a new column now needs three edits: the model, the record and the mapping in the repository.
 
 ## Routes
 
@@ -55,18 +64,19 @@ All routes need a courier token (`require_courier`): 401 without a valid token, 
 | Function | Input | Returns |
 |---|---|---|
 | `exists_by_tracking_number` | tracking number | true or false |
-| `save` | new parcel | true if saved, false if the tracking number is already taken; raises the database error otherwise |
+| `save` | new parcel (record) | true if saved, false if the tracking number is already taken; raises the database error otherwise |
 | `find_by_id` | parcel ID | the parcel or `None` |
 | `find_by_courier` | courier ID, status (optional) | the parcels, oldest first, each with `compartment_number`, `locker_id` and `locker_name` (the assigned locker, or the preferred one before assignment) |
 | `update_assignment` | parcel ID, compartment ID | true if the parcel was `REGISTERED` and is now `ASSIGNED` |
 
 ## LockerRepository
 
-The four functions that assignment needs. `reserve_compartment` has the same signature as in the admin module (pull request #38).
+The functions that registration and assignment need. The read functions return records. `reserve_compartment` has the same signature as in the admin module (pull request #38).
 
 | Function | Input | Returns |
 |---|---|---|
 | `find_locker` | locker ID | the locker or `None` |
+| `find_all_lockers` | | all lockers, ordered by name |
 | `find_compartment` | compartment ID | the compartment or `None` |
 | `find_all_compartments` | locker ID | all compartments of the locker, ordered by number |
 | `reserve_compartment` | locker ID, compartment ID | true if the locker is `ONLINE` and the compartment was `AVAILABLE` and is now `RESERVED` |
