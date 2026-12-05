@@ -29,7 +29,7 @@ Usability is essential for a frictionless delivery and pickup experience. In the
 To satisfy our stakeholders' top three quality attributes (see above) while fitting the constraints of a 6-people team, our Smart Parcel Locker System adopts a hybrid architectural style : a Layered Client-Server Architecture with Event-Driven Elements : 
 - Client-Server (Overall System): multiple clients (Courier Dashboard, Recipient Portal, Admin View and Physical Locker) communicate over HTTPS/REST API with a shared backend server and database. They need real-time access to compartment availability and parcel status, but they shouldn't have access to the database directly.
     * All sensitive data stays protected behind the API boundary
-    * Prevents race conditions : e.g. two parcels assigned to the same compartment simultaneously.
+    * Every compartment allocation goes through the server, but the database is what prevents double allocation: the compartment is reserved with an update that only matches while it is still `AVAILABLE`, in the same transaction as the parcel update, and a unique index allows one active parcel per compartment (**NFR_04**).
 - Layered Architecture (Internal Backend ) : Backend is organised into four strict top-down layer : Presentation (Role-specific UIs), Application (Controllers), Business (Service) and Data Access (Repositories)
     * Maps onto our sequence diagrams
     * Enforces Separation of Concerns + Prevents UI or routing code from bypassing domain validation or corrupting the lockers
@@ -89,6 +89,7 @@ For our Smart Parcel Locker System, we propose using a relational SQL database, 
 ### Interfaces
 - Where an implementation is expected to change, the service depends on a small Python interface and gets the implementation in its constructor: `CompartmentDoorGateway` (a log message in the MVP, door hardware later), `PickupNotificationGateway` (console or Twilio and SendGrid, chosen with `PICKUP_NOTIFICATION_PROVIDER`) and `DepositRepository`.
 - The tests pass in fake implementations, for example a door that cannot be unlocked in `tests/test_pickup.py`.
+- Registration and assignment depend on storage interfaces (`app/domain/interfaces.py`) and get plain records from the repositories, so they do not import SQLAlchemy. `SqlUnitOfWork` commits their changes together or rolls them back.
 
 ### Design trade-offs
 - **One shared database:** one schema and one chain of migrations keep transactions simple. Reserving a compartment and assigning the parcel happen in one transaction (**NFR_04**). All modules depend on the same tables, so a change to the schema or the demo data can break the tests of another module.
