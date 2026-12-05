@@ -22,6 +22,20 @@ from register_assign.support import NAMESPACE, NOW, TOMORROW, add_locker, uid
 COURIER = uid("courier-1")
 
 
+class MockedUnitOfWork:
+    """Mocked repositories. Remembers whether the work was committed or rolled back."""
+
+    def __init__(self):
+        self.parcels, self.lockers = MagicMock(), MagicMock()
+        self.outcome = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.outcome = "rolled back" if exc_type else "committed"
+
+
 def register(uow, tracking_number="LU-1", size="MEDIUM", courier_id=COURIER) -> UUID:
     form = ParcelForm(tracking_number, size, "recipient@example.lu", TOMORROW)
     return RegistrationService(uow, NAMESPACE, now=lambda: NOW).register_parcel(courier_id, form).parcel_id
@@ -150,7 +164,7 @@ def test_two_parcels_cannot_get_the_same_compartment(uow, belval):
 def test_compartment_taken_between_check_and_reservation():
     # Mocked storage: the compartment is taken after the check.
     parcel_id, locker_id, compartment_id = uid("p-1"), uid("loc-1"), uid("comp-1")
-    uow = MagicMock()
+    uow = MockedUnitOfWork()
     uow.parcels.find_by_id.return_value = Parcel(
         parcel_id=parcel_id, status="REGISTERED", size_category="SMALL", registered_by_courier_id=COURIER
     )
@@ -166,13 +180,12 @@ def test_compartment_taken_between_check_and_reservation():
 
     uow.lockers.reserve_compartment.assert_called_once_with(locker_id, compartment_id)
     uow.parcels.update_assignment.assert_not_called()
-    uow.commit.assert_not_called()
-    uow.rollback.assert_called_once()
+    assert uow.outcome == "rolled back"
 
 
 def test_station_taken_out_of_service_between_check_and_reservation():
     parcel_id, locker_id, compartment_id = uid("p-1"), uid("loc-1"), uid("comp-1")
-    uow = MagicMock()
+    uow = MockedUnitOfWork()
     uow.parcels.find_by_id.return_value = Parcel(
         parcel_id=parcel_id, status="REGISTERED", size_category="SMALL", registered_by_courier_id=COURIER
     )
@@ -189,8 +202,7 @@ def test_station_taken_out_of_service_between_check_and_reservation():
     with pytest.raises(LockerUnavailable):
         AssignmentService(uow).assign_compartment(COURIER, parcel_id, locker_id, compartment_id)
 
-    uow.commit.assert_not_called()
-    uow.rollback.assert_called_once()
+    assert uow.outcome == "rolled back"
 
 
 def test_parcel_assigned_elsewhere_in_the_meantime_undoes_the_reservation(uow, belval, monkeypatch):

@@ -68,7 +68,7 @@ class AssignmentService:
         Raises ParcelNotFound (also for another courier's parcel), ParcelNotRegistered, LockerNotFound,
         LockerUnavailable, CompartmentNotFound, CompartmentTooSmall or CompartmentTaken.
         Nothing is changed when an error is raised."""
-        try:
+        with self.uow:
             parcel = self.uow.parcels.find_by_id(parcel_id)
             # Same error as for a missing parcel, so other couriers' parcel IDs are not revealed.
             if parcel is None or parcel.registered_by_courier_id != courier_id:
@@ -87,10 +87,6 @@ class AssignmentService:
                 raise CompartmentTaken("Compartment no longer available")
             if not self.uow.parcels.update_assignment(parcel_id, compartment_id):
                 raise ParcelNotRegistered("Parcel is not waiting for a compartment")
-            self.uow.commit()
-        except Exception:
-            self.uow.rollback()
-            raise
         return parcel, compartment
 
     def _check_locker_in_service(self, locker_id: UUID) -> None:

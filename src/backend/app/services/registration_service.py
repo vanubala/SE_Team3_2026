@@ -45,28 +45,24 @@ class RegistrationService:
         """Validates the form and saves the parcel with status REGISTERED. The pickup deadline is left empty;
         the deposit module sets it. Returns the parcel.
         Raises InvalidParcelData, DuplicateTrackingNumber or a database error. Nothing is saved on error."""
-        form = self.sanitize_and_validate(form)
-        if self.uow.parcels.exists_by_tracking_number(form.tracking_number):
-            raise DuplicateTrackingNumber(DUPLICATE_MESSAGE)
-        parcel = Parcel(
-            parcel_id=self.generate_hashed_parcel_id(form.tracking_number),
-            tracking_number=form.tracking_number,
-            size_category=form.size_category,
-            status=ParcelStatus.REGISTERED,
-            preferred_locker_id=form.preferred_locker_id,
-            registered_by_courier_id=courier_id,
-            recipient_contact=form.recipient_contact,
-            notes=form.notes,
-            expected_delivery=form.expected_delivery,
-            registered_at=self.now(),
-        )
-        try:
+        with self.uow:
+            form = self.sanitize_and_validate(form)
+            if self.uow.parcels.exists_by_tracking_number(form.tracking_number):
+                raise DuplicateTrackingNumber(DUPLICATE_MESSAGE)
+            parcel = Parcel(
+                parcel_id=self.generate_hashed_parcel_id(form.tracking_number),
+                tracking_number=form.tracking_number,
+                size_category=form.size_category,
+                status=ParcelStatus.REGISTERED,
+                preferred_locker_id=form.preferred_locker_id,
+                registered_by_courier_id=courier_id,
+                recipient_contact=form.recipient_contact,
+                notes=form.notes,
+                expected_delivery=form.expected_delivery,
+                registered_at=self.now(),
+            )
             if not self.uow.parcels.save(parcel):  # registered by someone else since the check above
                 raise DuplicateTrackingNumber(DUPLICATE_MESSAGE)
-            self.uow.commit()
-        except Exception:
-            self.uow.rollback()
-            raise
         return parcel
 
     def list_parcels(self, courier_id: uuid.UUID, status: str | None = None) -> list[Parcel]:
