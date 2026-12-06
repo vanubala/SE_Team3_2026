@@ -22,7 +22,7 @@ The courier is also informed that the parcel has been successfully or unsuccessf
 
 #### 1. Controller Layer (`RegistrationController`)
 - Accepts the incoming HTTP POST request containing the courier's form payload.
-- Delegates the initilization to the `RegistrationService`.
+- Validates the request schema/auth and delegates to `RegistrationService`.
 
 #### 2. Service Layer (`RegistrationService`)
 Enforces validation, data manipulation and domain constraints rules : 
@@ -31,20 +31,20 @@ Enforces validation, data manipulation and domain constraints rules :
 3. Check for duplicates : using tracking IDs
 4. Create Parcel Entity:
    - Generates **parcel ID**, a secure, unique identifier within the system (for assignment, delivery at the locker etc.) from a hash of the barcode / external ID
-   - Sets the barcode / internal ID as the **tracking number**
+   - Sets the barcode / external ID as the **tracking number**
    - Stores the recipient's `preferredLockerId` and contact details.
    - Initializes the **status** of the parcel to `REGISTERED`
-   - Sets the parcel's pickup **deadline** using the esstimated delivery date  
+   - Sets the parcel's pickup **deadline** using the estimated delivery date  
    - Records the time and date
-5. Send the `Parcel` object to the data repository where it will stored.
-6. Return a payload to the controller with SUCCESS status and parcelID, or throw error if validation fails
+5. Passes the `Parcel` entity to the data repository (or unit of work) to be stored.
+6. Returns a payload to the controller with SUCCESS status and parcelID, or raises a domain error if validation/persistence fails
 
 
 #### 3. Data Access Layer (`ParcelRepository`)
 1. Receives the initialized `Parcel` entity from `RegistrationService`.
 2. Saves the record directly into the `Parcels` database table/collection.
 - **On Success:** Returns the confirmed stored entity record back to the service layer.
-- **On Error:** Returns a error response, which the service layer catches to generate readable feedback for the UI.
+- **On Error:** Returns an error response or raises a storage/integrity error, which the service/error handler turns into readable feedback for the UI.
 
 
 ## Use Case 2: Assign a Compartment (Courier)
@@ -61,7 +61,7 @@ From the dashboard's Packages Awaiting Assignment list, the courier selects a re
 
 #### 1. Controller Layer (`AssignmentController`)
 - Accepts the incoming HTTP request containing `parcelId`, `lockerId` (by default `preferredLockerId`), and `compartmentId` (or auto-assign flag).
-- Verifies the courier's JWT and `COURIER` role, then delegates to `AssignmentService`.
+- Verifies the courier's JWT and `COURIER` role, validates request fields, then delegates to `AssignmentService`.
 
 #### 2. Service Layer (`AssignmentService`)
 Enforces concurrency, matching, and reservation rules:
@@ -91,7 +91,7 @@ The courier approaches the physical locker kiosk and selects **"Courier Drop-Off
 
 #### 1. Controller Layer (`DepositController`)
 - Accepts the incoming HTTP POST request with `parcelId` and `lockerId` (and later the `doorClosed` confirmation signal).
-- Delegates execution to `DepositService`.
+- Validates the request schema and delegates execution to `DepositService`.
 
 #### 2. Service Layer (`DepositService`)
 1. Validates that the `parcelId` exists, belongs to this `lockerId`, and has status `ASSIGNED`.
@@ -122,7 +122,7 @@ The recipient approaches the locker terminal and selects **"Pick Up Parcel"** (n
 
 #### 1. Controller Layer (`PickupController`)
 - Accepts the incoming HTTP POST request containing `lockerId` and `pickupCode`.
-- Delegates verification to `PickupService`.
+- Validates the request schema and delegates verification to `PickupService`.
 
 #### 2. Service Layer (`PickupService`)
 1. Checks if the terminal/compartment is currently under a **15-minute brute-force lockout**.
@@ -154,7 +154,7 @@ Upon logging in, the administrator views an overview of all locker stations, rea
 
 #### 1. Controller Layer (`AdminLockerController`)
 - Accepts `GET /api/admin/lockers` (to fetch site occupancy) and `PATCH /api/admin/compartments/:id/status` (to update operational status).
-- Verifies the `JWT` and `ADMIN` role, then delegates to `LockerManagementService`.
+- Verifies the `JWT` and `ADMIN` role, validates request parameters/body, then delegates to `LockerManagementService`.
 
 #### 2. Service Layer (`LockerManagementService`)
 1. **For Monitoring (`GET`):** Aggregates compartments per locker site and calculates real-time occupancy percentages and free counts per size.
