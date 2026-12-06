@@ -30,7 +30,7 @@ To satisfy our stakeholders' top three quality attributes (see above) while fitt
 - Client-Server (Overall System): multiple clients (Courier Dashboard, Recipient Portal, Admin View and Physical Locker) communicate over HTTPS/REST API with a shared backend server and database. They need real-time access to compartment availability and parcel status, but they shouldn't have access to the database directly.
     * All sensitive data stays protected behind the API boundary
     * Every compartment allocation goes through the server, but the database is what prevents double allocation: the compartment is reserved with an update that only matches while it is still `AVAILABLE`, in the same transaction as the parcel update, and a unique index allows one active parcel per compartment (**NFR_04**).
-- Layered Architecture (Internal Backend ) : Backend is organised into four strict top-down layer : Presentation (Role-specific UIs), Application (Controllers), Business (Service) and Data Access (Repositories)
+- Layered Architecture (Internal Backend) : Backend is organised into three strict top-down layer : Application (Controllers), Business (Service) and Data Access (Repositories)
     * Maps onto our sequence diagrams
     * Enforces Separation of Concerns + Prevents UI or routing code from bypassing domain validation or corrupting the lockers
     * Multiple UIs can use the same business logic without duplication
