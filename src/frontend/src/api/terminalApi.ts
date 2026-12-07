@@ -15,9 +15,21 @@ export interface TerminalStation {
   operationalStatus: "ONLINE" | "OFFLINE" | "MAINTENANCE";
 }
 
-function buildHeaders(extraHeaders?: Record<string, string>): HeadersInit {
+function getTerminalToken(): string | undefined {
+  const raw = (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_TERMINAL_TOKEN;
+  return raw && raw.trim().length > 0 ? raw.trim() : undefined;
+}
+
+function buildHeaders(
+  lockerId?: string,
+  extraHeaders?: Record<string, string>
+): HeadersInit {
+  const token = getTerminalToken();
   return {
     "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(lockerId ? { "X-Locker-Id": lockerId } : {}),
     ...extraHeaders,
   };
 }
@@ -55,12 +67,12 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-async function getJson<T>(path: string): Promise<T> {
+async function getJson<T>(path: string, lockerId?: string): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${env.apiUrl}${path}`, {
       method: "GET",
-      headers: buildHeaders(),
+      headers: buildHeaders(lockerId),
     });
   } catch {
     throw new TerminalApiError("Unable to reach locker server.", "NETWORK");
@@ -71,13 +83,14 @@ async function getJson<T>(path: string): Promise<T> {
 async function postJson<T>(
   path: string,
   body: Record<string, unknown>,
+  lockerId?: string,
   extraHeaders?: Record<string, string>
 ): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${env.apiUrl}${path}`, {
       method: "POST",
-      headers: buildHeaders(extraHeaders),
+      headers: buildHeaders(lockerId, extraHeaders),
       body: JSON.stringify(body),
     });
   } catch {
@@ -87,15 +100,17 @@ async function postJson<T>(
 }
 
 export const terminalApi = {
-  // Fetch all stations for the terminal selector (no auth required)
-  listLockers: () => getJson<TerminalStation[]>("/terminal/lockers"),
+  // Fetch station(s) visible to this terminal
+  listLockers: (lockerId?: string) =>
+    getJson<TerminalStation[]>("/terminal/lockers", lockerId),
 
   // UC3: Courier Drop-Off
   unlockForDeposit: (lockerId: string, parcelId: string) =>
-    postJson<DepositUnlockResponse>("/terminal/deposit/unlock", {
-      lockerId,
-      parcelId,
-    }),
+    postJson<DepositUnlockResponse>(
+      "/terminal/deposit/unlock",
+      { lockerId, parcelId },
+      lockerId
+    ),
 
   confirmDeposit: (lockerId: string, parcelId: string, compartmentId: string) =>
     postJson<DepositConfirmResponse>(
@@ -106,37 +121,47 @@ export const terminalApi = {
         doorClosed: true,
         parcelDetected: true,
       },
-      { "X-Locker-Id": lockerId }
+      lockerId
     ),
 
   // UC4: Guest Recipient Pick-Up
   verifyPickupPin: (lockerId: string, pickupCode: string) =>
-    postJson<PickupVerifyResponse>("/terminal/pickup/verify", {
-      lockerId,
-      pickupCode,
-    }),
+    postJson<PickupVerifyResponse>(
+      "/terminal/pickup/verify",
+      { lockerId, pickupCode },
+      lockerId
+    ),
 
-  // Reopen the door for the current pickup session (door did not open).
-  // The PIN is required again, so an abandoned door screen cannot reopen it.
-  retryPickupUnlock: (pickupSessionToken: string, pickupCode: string) =>
-    postJson<PickupVerifyResponse>("/terminal/pickup/unlock", {
-      pickupSessionToken,
-      pickupCode,
-    }),
+  retryPickupUnlock: (
+    lockerId: string,
+    pickupSessionToken: string,
+    pickupCode: string
+  ) =>
+    postJson<PickupVerifyResponse>(
+      "/terminal/pickup/unlock",
+      { pickupSessionToken, pickupCode },
+      lockerId
+    ),
 
-  // End the current pickup session without collecting; the PIN works again.
-  cancelPickup: (pickupSessionToken: string) =>
-    postJson<void>("/terminal/pickup/cancel", { pickupSessionToken }),
+  cancelPickup: (lockerId: string, pickupSessionToken: string) =>
+    postJson<void>("/terminal/pickup/cancel", { pickupSessionToken }, lockerId),
 
   confirmPickup: (
+    lockerId: string,
     parcelId: string,
     compartmentId: string,
-    pickupSessionToken: string
+    pickupSessionToken: string,
+    parcelDetected = false
   ) =>
-    postJson<PickupConfirmResponse>("/terminal/pickup/confirm", {
-      parcelId,
-      compartmentId,
-      doorClosed: true,
-      pickupSessionToken,
-    }),
+    postJson<PickupConfirmResponse>(
+      "/terminal/pickup/confirm",
+      {
+        parcelId,
+        compartmentId,
+        doorClosed: true,
+        parcelDetected,
+        pickupSessionToken,
+      },
+      lockerId
+    ),
 };
