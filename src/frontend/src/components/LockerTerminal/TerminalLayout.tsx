@@ -13,7 +13,7 @@ import { KioskHeader } from "./KioskHeader";
 
 export interface TerminalOutletContext {
   lockerId: string;
-  stations: TerminalStation[];
+  station: TerminalStation;
   setFeedback: (
     fb: { severity: "success" | "error" | "warning"; message: string } | null
   ) => void;
@@ -21,18 +21,15 @@ export interface TerminalOutletContext {
 
 const FALLBACK_STATION: TerminalStation = {
   lockerId:
-    import.meta.env.VITE_LOCKER_ID || "84a16ee9-4133-4b14-b5ee-8d9e2256d6aa",
-  name: import.meta.env.VITE_LOCKER_NAME || "Maison du Savoir — Belval Campus",
+    import.meta.env.VITE_LOCKER_ID || "a3f29f83-9012-52e1-91bf-d7ee39675c03",
+  name: import.meta.env.VITE_LOCKER_NAME || "Demo Belval Station",
   address: "2 Place de l'Université, 4365 Esch-sur-Alzette",
   openingHours: "24/7",
   operationalStatus: "ONLINE",
 };
 
 export function TerminalLayout() {
-  const [stations, setStations] = useState<TerminalStation[]>([]);
-  const [selectedLockerId, setSelectedLockerId] = useState<string>(
-    FALLBACK_STATION.lockerId
-  );
+  const [station, setStation] = useState<TerminalStation>(FALLBACK_STATION);
   const [feedback, setFeedback] = useState<{
     severity: "success" | "error" | "warning";
     message: string;
@@ -45,15 +42,11 @@ export function TerminalLayout() {
       .listLockers()
       .then((list) => {
         if (!active || list.length === 0) return;
-        setStations(list);
-        setSelectedLockerId((prev) =>
-          list.some((s) => s.lockerId === prev) ? prev : list[0].lockerId
-        );
+        setStation(list[0]);
       })
       .catch(() => {
-        // Keep fallback station if backend is unreachable
         if (!active) return;
-        setStations([FALLBACK_STATION]);
+        setStation(FALLBACK_STATION);
       });
 
     return () => {
@@ -71,26 +64,11 @@ export function TerminalLayout() {
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
-  const activeStation =
-    stations.find((s) => s.lockerId === selectedLockerId) ??
-    stations[0] ??
-    FALLBACK_STATION;
-
-  const handleSelectLocker = (nextLockerId: string) => {
-    setSelectedLockerId(nextLockerId);
-    setFeedback(null);
-  };
-
   return (
     <Box sx={styles.pageWrapper}>
       <Container maxWidth="md">
         <Paper elevation={2} sx={styles.kioskFrame}>
-          <KioskHeader
-            stationName={activeStation.name}
-            stations={stations}
-            selectedLockerId={activeStation.lockerId}
-            onSelectLocker={handleSelectLocker}
-          />
+          <KioskHeader stationName={station.name} />
 
           <Box sx={styles.screenArea}>
             {feedback && (
@@ -102,15 +80,13 @@ export function TerminalLayout() {
             <Outlet
               context={
                 {
-                  lockerId: activeStation.lockerId,
-                  stations,
+                  lockerId: station.lockerId,
+                  station,
                   setFeedback,
                 } satisfies TerminalOutletContext
               }
             />
           </Box>
-
-
         </Paper>
       </Container>
     </Box>
@@ -144,26 +120,5 @@ const styles: Record<string, SxProps<Theme>> = {
   feedbackAlert: {
     mb: 3,
     borderRadius: 2,
-  },
-  footerBar: {
-    px: { xs: 2.5, sm: 4 },
-    py: 1.5,
-    bgcolor: "#F8FAFC",
-    borderTop: "1px solid",
-    borderColor: "divider",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: 1,
-  },
-  footerText: {
-    color: "text.secondary",
-  },
-  supportLink: {
-    fontSize: "0.8rem",
-    fontWeight: 700,
-    color: "primary.main",
-    cursor: "pointer",
   },
 };
