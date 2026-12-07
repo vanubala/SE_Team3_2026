@@ -54,7 +54,7 @@ class DepositService:
     def request_unlock(
         self, request: DepositUnlockRequest, terminal: TerminalContext
     ) -> DepositUnlockResponse:
-        if request.locker_id != terminal.locker_id:
+        if str(request.locker_id) != terminal.locker_id:
             raise DepositForbidden("This terminal cannot operate the requested locker")
         assigned = self._repository.get_assigned_compartment(
             request.parcel_id, terminal.locker_id

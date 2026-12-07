@@ -9,9 +9,10 @@ from sqlalchemy.pool import StaticPool
 from app.config import Settings
 from app.db.models import Base, Locker
 from app.main import create_app
+from app.security.terminal_auth import TerminalTokenService
 
 
-def test_terminal_lists_all_stations_by_name():
+def test_terminal_lists_only_its_station():
     engine = create_engine('sqlite+pysqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
     Base.metadata.create_all(engine)
     belval = uuid4()
@@ -24,18 +25,25 @@ def test_terminal_lists_all_stations_by_name():
         ])
         db.commit()
     settings = Settings(database_url='sqlite+pysqlite://', jwt_secret='test-only-' + 't' * 40)
+    tokens = TerminalTokenService(settings)
     try:
         with TestClient(create_app(settings, engine=engine)) as client:
-            response = client.get('/api/terminal/lockers')
+            response = client.get('/api/terminal/lockers', headers={
+                'Authorization': f'Bearer {tokens.issue(belval)}',
+            })
+            missing = client.get('/api/terminal/lockers', headers={
+                'Authorization': f'Bearer {tokens.issue(uuid4())}',
+            })
     finally:
         engine.dispose()
 
     assert response.status_code == 200
-    assert [station['name'] for station in response.json()] == ['Belval Station', 'Kirchberg Station']
-    assert response.json()[0] == {
+    assert response.json() == [{
         'lockerId': str(belval),
         'name': 'Belval Station',
         'address': '1 Avenue du Swing',
         'openingHours': '24/7',
         'operationalStatus': 'ONLINE',
-    }
+    }]
+    assert missing.status_code == 404
+    assert missing.json()['message'] == 'Locker not found'

@@ -2,9 +2,8 @@
 
 Each physical terminal holds a long-lived signed token bound to its locker
 station and sends it as ``Authorization: Bearer <token>``. The token uses its
-own audience, so it is never accepted as a staff JWT, and a staff JWT is never
-accepted here. ``require_locker_terminal`` checks the token and returns an object
-with ``locker_id: str``, matching UC3's ``TerminalContext``. No MVP route uses it.
+own audience and type. ``require_locker_terminal`` returns the verified station UUID
+for every route on the terminal router.
 
 Issue a token for a station (development):
     python -m app.security.terminal_auth <locker_id>
@@ -12,14 +11,18 @@ Issue a token for a station (development):
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 from uuid import UUID
+
 import jwt
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from app.config import Settings
 
-_TERMINAL_AUDIENCE = 'smart-locker-terminal'
-_bearer = HTTPBearer(auto_error=False)
+from app.config import TERMINAL_TOKEN_AUDIENCE, Settings
+
+TERMINAL_CHALLENGE = 'Bearer realm="locker-terminal"'
+TERMINAL_STATION_FORBIDDEN = 'This terminal cannot operate the requested locker'
+_bearer = HTTPBearer(auto_error=False, scheme_name='LockerTerminalBearer')
 
 
 class InvalidTerminalToken(Exception):
@@ -28,7 +31,7 @@ class InvalidTerminalToken(Exception):
 
 @dataclass(frozen=True)
 class TerminalPrincipal:
-    locker_id: str
+    locker_id: UUID
 
 
 class TerminalTokenService:
@@ -40,31 +43,36 @@ class TerminalTokenService:
     def issue(self, locker_id: UUID, now: datetime | None = None) -> str:
         now = now or datetime.now(timezone.utc)
         return jwt.encode({'sub': str(locker_id), 'typ': 'terminal', 'iss': self._issuer,
-                           'aud': _TERMINAL_AUDIENCE, 'iat': now, 'exp': now + self._ttl},
+                           'aud': TERMINAL_TOKEN_AUDIENCE, 'iat': now, 'exp': now + self._ttl},
                           self._secret, algorithm='HS256')
 
     def verify(self, token: str) -> TerminalPrincipal:
         try:
             claims = jwt.decode(token, self._secret, algorithms=['HS256'], issuer=self._issuer,
-                                audience=_TERMINAL_AUDIENCE,
-                                options={'require': ['sub', 'typ', 'iss', 'aud', 'iat', 'exp']})
+                                audience=TERMINAL_TOKEN_AUDIENCE,
+                                options={'require': ['sub', 'typ', 'iss', 'aud', 'iat', 'exp'],
+                                         'strict_aud': True})
             if claims['typ'] != 'terminal':
                 raise InvalidTerminalToken()
-            return TerminalPrincipal(str(UUID(claims['sub'])))
+            return TerminalPrincipal(UUID(claims['sub']))
         except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError, KeyError) as exc:
             raise InvalidTerminalToken() from exc
 
 
-def require_locker_terminal(request: Request,
-                            credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
-                            ) -> TerminalPrincipal:
-    headers = {'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'}
+def require_locker_terminal(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> TerminalPrincipal:
+    headers = {'WWW-Authenticate': TERMINAL_CHALLENGE, 'Cache-Control': 'no-store'}
     if credentials is None:
         raise HTTPException(401, 'Missing or invalid terminal credential', headers=headers)
     try:
         return request.app.state.terminal_tokens.verify(credentials.credentials)
     except InvalidTerminalToken as exc:
         raise HTTPException(401, 'Missing or invalid terminal credential', headers=headers) from exc
+
+
+Terminal = Annotated[TerminalPrincipal, Depends(require_locker_terminal)]
 
 
 def main():

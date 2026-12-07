@@ -4,6 +4,10 @@ from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+TERMINAL_TOKEN_AUDIENCE = 'smart-locker-terminal'
+PICKUP_SESSION_AUDIENCE = 'smart-locker-terminal-pickup'
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', extra='ignore')
     database_url: str
@@ -16,6 +20,13 @@ class Settings(BaseSettings):
     # HMAC key for pickup PINs; must be identical for deposit (UC3) and pickup (UC4).
     pickup_code_secret: SecretStr | None = None
     terminal_token_ttl_days: int = Field(default=365, ge=1, le=730)
+
+    @field_validator('jwt_audience')
+    @classmethod
+    def distinct_staff_audience(cls, value: str) -> str:
+        if value in (TERMINAL_TOKEN_AUDIENCE, PICKUP_SESSION_AUDIENCE):
+            raise ValueError('JWT_AUDIENCE is reserved for terminal or pickup-session tokens')
+        return value
 
     @field_validator('jwt_secret')
     @classmethod

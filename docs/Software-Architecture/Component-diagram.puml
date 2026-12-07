@@ -31,6 +31,14 @@ package "FastAPI backend" as Backend {
   FastAPIApp - IRestAPI
   component "JWT / RBAC middleware" as RBAC
 
+  interface "/api/terminal" as ITerminalAPI
+  package "Terminal API" as TerminalAPI {
+    component "Terminal router" as TerminalRouter
+    component "Device JWT guard" as TerminalAuth
+    TerminalRouter .down.> TerminalAuth
+  }
+  TerminalRouter - ITerminalAPI
+
   package "Use-case modules" as UseCases {
     component "Authentication" as AuthModule
     component "UC1 Register parcel" as RegisterModule
@@ -76,11 +84,14 @@ package "Notification adapters" as Notifications {
   TwilioSendGridGateway --> SendGrid : email
 }
 
-' Shared dashboard client and direct terminal REST API boundary.
+' Portal and terminal authentication boundaries.
 HttpClient ..> IRestAPI
-LockerTerminalUI ..> IRestAPI
+LockerTerminalUI ..> ITerminalAPI
 FastAPIApp ..> RBAC
-FastAPIApp ..> UseCases : routes
+FastAPIApp ..> UseCases : portal routes
+FastAPIApp ..> TerminalRouter
+TerminalRouter ..> DepositModule
+TerminalRouter ..> PickupModule
 
 AuthModule ..> UserRepository
 UserRepository --> PostgreSQL
@@ -106,6 +117,7 @@ Repositories ..> PostgreSQL
 
 legend bottom
   Provided interfaces use lollipops; dashed arrows show dependencies.
+  Terminal routes use the station from the device JWT.
   Console adapters simulate doors and notifications; external services are integration points.
 endlegend
 @enduml

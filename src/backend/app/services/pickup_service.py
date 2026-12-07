@@ -66,6 +66,10 @@ class PickupSessionRejected(PickupError):
     pass
 
 
+class PickupStationMismatch(PickupError):
+    """The pickup session belongs to another terminal station."""
+
+
 class CollectionConflict(PickupError):
     pass
 
@@ -179,20 +183,22 @@ class PickupService:
         return UnlockResult(parcel.parcel_id, compartment.compartment_id,
                             compartment.compartment_number, token)
 
-    def retry_unlock(self, session_token: str, pickup_code: str) -> UnlockResult:
+    def retry_unlock(self, terminal_locker_id: UUID, session_token: str, pickup_code: str) -> UnlockResult:
         """Send the unlock again for the session the token names (the door did not open).
 
         The PIN must be entered again. A wrong PIN counts towards the terminal
         lockout exactly like at /verify, so /unlock cannot be used to guess.
         """
-        claims = self._claims(session_token)
+        claims = self._claims(session_token, terminal_locker_id)
         now = self.clock()
         try:
-            state = self._terminal_state(claims.locker_id, now)
+            state = self._terminal_state(terminal_locker_id, now)
             session = self.repo.lock_session(claims.session_id)
             if session is None or session.status != PickupSessionStatus.ACTIVE \
                     or _aware(session.expires_at) <= now:
                 raise PickupSessionRejected()
+            if session.locker_id != terminal_locker_id:
+                raise PickupStationMismatch()
             code = self.repo.lock_code_for_parcel(session.parcel_id)
             if code is None or code.used_at is not None or _aware(code.expires_at) <= now \
                     or not hmac.compare_digest(code.code_hash, self.hasher.hash(pickup_code)):
@@ -202,31 +208,35 @@ class PickupService:
                 self.repo.commit()
                 raise UnlockLimitReached()
             compartment = self.repo.lock_compartment(session.compartment_id)
+            if compartment is None or compartment.locker_id != terminal_locker_id:
+                raise PickupStationMismatch()
             session.unlock_count += 1
             self.repo.commit()
         except Exception:
             self.repo.rollback()
             raise
         try:
-            self.door.unlock_compartment(locker_id=str(session.locker_id),
+            self.door.unlock_compartment(locker_id=str(terminal_locker_id),
                                          compartment_id=str(session.compartment_id))
         except Exception as exc:
             raise DoorUnavailable() from exc
         return UnlockResult(session.parcel_id, session.compartment_id,
                             compartment.compartment_number, session_token)
 
-    def cancel(self, session_token: str) -> None:
+    def cancel(self, terminal_locker_id: UUID, session_token: str) -> None:
         """End the session without collecting, so the PIN can start a new pickup at once.
 
         Only the token holder can cancel: knowing the PIN is not enough to
         abort someone else's pickup. Cancelling twice is not an error.
         """
-        claims = self._claims(session_token)
+        claims = self._claims(session_token, terminal_locker_id)
         now = self.clock()
         try:
             session = self.repo.lock_session(claims.session_id)
             if session is None:
                 raise PickupSessionRejected()
+            if session.locker_id != terminal_locker_id:
+                raise PickupStationMismatch()
             if session.status == PickupSessionStatus.ACTIVE and _aware(session.expires_at) > now:
                 session.status, session.ended_at = PickupSessionStatus.CANCELLED, now
             elif session.status != PickupSessionStatus.CANCELLED:
@@ -239,9 +249,8 @@ class PickupService:
     def confirm_collection(self, terminal_locker_id: UUID, parcel_id: UUID, compartment_id: UUID,
                            session_token: str, door_closed: bool,
                            parcel_detected: bool) -> CollectionResult:
-        claims = self._claims(session_token)
-        if (claims.parcel_id != parcel_id or claims.compartment_id != compartment_id
-                or claims.locker_id != terminal_locker_id):
+        claims = self._claims(session_token, terminal_locker_id)
+        if claims.parcel_id != parcel_id or claims.compartment_id != compartment_id:
             raise PickupSessionRejected()
         if not door_closed:
             raise CollectionConflict('Compartment door is still open')
@@ -260,6 +269,8 @@ class PickupService:
             session = self.repo.lock_session(claims.session_id)
             if session is None or session.parcel_id != parcel_id:
                 raise PickupSessionRejected()
+            if session.locker_id != terminal_locker_id:
+                raise PickupStationMismatch()
             if session.status == PickupSessionStatus.COMPLETED:
                 # Retried confirm after a dropped connection: report the same outcome.
                 self.repo.commit()
@@ -315,11 +326,14 @@ class PickupService:
         self.repo.commit()
         raise InvalidPickupCode(remaining)
 
-    def _claims(self, session_token: str) -> PickupSessionClaims:
+    def _claims(self, session_token: str, terminal_locker_id: UUID) -> PickupSessionClaims:
         try:
-            return self.sessions.verify(session_token)
+            claims = self.sessions.verify(session_token)
         except InvalidPickupSession as exc:
             raise PickupSessionRejected() from exc
+        if claims.locker_id != terminal_locker_id:
+            raise PickupStationMismatch()
+        return claims
 
     def _end_session(self, session_id: UUID, status: PickupSessionStatus) -> None:
         try:

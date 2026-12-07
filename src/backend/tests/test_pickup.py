@@ -233,15 +233,14 @@ def test_expired_code_is_rejected(client, engine, world):
 ])
 def test_malformed_verify_is_400(client, world, body):
     r = client.post('/api/terminal/pickup/verify', json=body, headers=terminal_header(world['locker']))
-    assert r.status_code in (400, 403)
+    assert r.status_code == 400
 
 
 def test_unknown_locker_is_404(client):
     assert verify(client, uuid4()).status_code == 404
 
 
-@pytest.mark.skip(reason='The MVP terminal routes do not check a terminal credential')
-def test_pickup_requires_terminal_credential(client, world, settings):
+def test_pickup_requires_terminal_credential(client, engine, world, settings):
     body = {'lockerId': str(world['locker']), 'pickupCode': CODE}
     assert client.post('/api/terminal/pickup/verify', json=body).status_code == 401
     bad = {'Authorization': 'Bearer not-a-token'}
@@ -250,15 +249,40 @@ def test_pickup_requires_terminal_credential(client, world, settings):
     from app.db.models import Role
     staff = {'Authorization': f'Bearer {TokenService(settings).issue(uuid4(), Role.ADMIN)}'}
     assert client.post('/api/terminal/pickup/verify', json=body, headers=staff).status_code == 401
-    assert client.post('/api/terminal/pickup/confirm', json={}, headers=bad).status_code in (400, 401)
+    assert client.post('/api/terminal/pickup/confirm', json=confirm_body(world, 'test-session'),
+                       headers=bad).status_code == 401
+    assert sessions(engine) == []
+    assert load(engine, TerminalLockout, world['locker']) is None
 
 
-@pytest.mark.skip(reason='The MVP terminal routes do not check a terminal credential')
-def test_terminal_cannot_act_for_another_locker(client, world):
-    r = verify(client, world['locker'], terminal=world['other_locker'])
-    assert r.status_code == 403
-    token = verify(client, world['locker']).json()['pickupSessionToken']
-    assert confirm(client, confirm_body(world, token), terminal=world['other_locker']).status_code == 401
+def test_terminal_cannot_act_for_another_locker(client, engine, world, monkeypatch):
+    from unittest.mock import Mock
+
+    door = Mock()
+    monkeypatch.setattr(ConsoleDoorGateway, 'unlock_compartment', door)
+    locker, other = world['locker'], world['other_locker']
+    assert verify(client, locker, OTHER_CODE, terminal=other).status_code == 403
+    assert verify(client, locker, terminal=other).status_code == 403
+    assert load(engine, TerminalLockout, locker) is None
+    assert sessions(engine) == []
+    door.assert_not_called()
+
+    token = verify(client, locker).json()['pickupSessionToken']
+    door.assert_called_once()
+    door.reset_mock()
+    assert unlock(client, other, token).status_code == 403
+    assert unlock(client, other, token, OTHER_CODE).status_code == 403
+    assert cancel(client, other, token).status_code == 403
+    assert confirm(client, confirm_body(world, token), terminal=other).status_code == 403
+    door.assert_not_called()
+    assert sessions(engine) == [('ACTIVE', 1)]
+    assert load(engine, TerminalLockout, locker).failed_attempts == 0
+    assert load(engine, TerminalLockout, other) is None
+    assert load(engine, Parcel, world['parcel']).status == 'READY_FOR_PICKUP'
+    assert load(engine, Compartment, world['compartment']).status == 'OCCUPIED'
+    with Session(engine) as db:
+        assert db.scalar(select(PickupCode)).used_at is None
+    assert confirm(client, confirm_body(world, token)).status_code == 200
 
 
 def test_pickup_unavailable_without_shared_secret(engine, world):
@@ -355,12 +379,14 @@ def test_pickup_code_is_never_echoed_in_validation_errors(client, world):
 
 # --- Explicit pickup session: retrying a failed unlock vs. starting a second pickup ---
 
-def unlock(client, token, code=CODE):
-    return client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token, 'pickupCode': code})
+def unlock(client, terminal, token, code=CODE):
+    return client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token, 'pickupCode': code},
+                       headers=terminal_header(terminal))
 
 
-def cancel(client, token):
-    return client.post('/api/terminal/pickup/cancel', json={'pickupSessionToken': token})
+def cancel(client, terminal, token):
+    return client.post('/api/terminal/pickup/cancel', json={'pickupSessionToken': token},
+                       headers=terminal_header(terminal))
 
 
 def sessions(engine):
@@ -385,7 +411,7 @@ def test_pin_cannot_start_a_second_pickup_while_one_is_in_progress(client, engin
 def test_retry_reopens_the_door_for_the_same_session(client, engine, world, caplog):
     token = verify(client, world['locker']).json()['pickupSessionToken']
     with caplog.at_level(logging.INFO, logger='app.services.hardware'):
-        r = unlock(client, token)
+        r = unlock(client, world['locker'], token)
     assert r.status_code == 200 and r.headers['cache-control'] == 'no-store'
     assert r.json()['compartmentNumber'] == 4 and r.json()['pickupSessionToken'] == token
     assert 'UNLOCK' in caplog.text
@@ -396,16 +422,16 @@ def test_retry_reopens_the_door_for_the_same_session(client, engine, world, capl
 
 def test_retry_is_limited_per_session(client, world):
     token = verify(client, world['locker']).json()['pickupSessionToken']
-    assert unlock(client, token).status_code == 200
-    assert unlock(client, token).status_code == 200
-    assert unlock(client, token).status_code == 409
+    assert unlock(client, world['locker'], token).status_code == 200
+    assert unlock(client, world['locker'], token).status_code == 200
+    assert unlock(client, world['locker'], token).status_code == 409
 
 
 def test_retry_is_rejected_after_collection_or_with_a_forged_token(client, world):
     token = verify(client, world['locker']).json()['pickupSessionToken']
     assert confirm(client, confirm_body(world, token)).status_code == 200
-    assert unlock(client, token).status_code == 401
-    assert unlock(client, 'forged').status_code == 401
+    assert unlock(client, world['locker'], token).status_code == 401
+    assert unlock(client, world['locker'], 'forged').status_code == 401
 
 
 def test_failed_door_releases_the_session(client, engine, world):
@@ -428,7 +454,7 @@ def test_abandoned_session_expires_and_the_pin_works_again(client, engine, world
     assert verify(client, world['locker']).status_code == 200
     assert sessions(engine) == [('EXPIRED', 1), ('ACTIVE', 1)]
     # The superseded session can neither reopen the door nor collect.
-    assert unlock(client, old).status_code == 401
+    assert unlock(client, world['locker'], old).status_code == 401
     assert confirm(client, confirm_body(world, old)).status_code == 401
 
 
@@ -457,47 +483,48 @@ def test_database_allows_one_active_session_per_parcel(engine, world):
 
 def test_cancel_releases_the_pin_at_once(client, engine, world):
     token = verify(client, world['locker']).json()['pickupSessionToken']
-    r = cancel(client, token)
+    r = cancel(client, world['locker'], token)
     assert r.status_code == 204 and r.headers['cache-control'] == 'no-store'
-    assert cancel(client, token).status_code == 204  # cancelling twice is not an error
+    assert cancel(client, world['locker'], token).status_code == 204  # cancelling twice is not an error
     assert verify(client, world['locker']).status_code == 200
     assert sessions(engine) == [('CANCELLED', 1), ('ACTIVE', 1)]
 
 
 def test_cancelled_session_can_neither_unlock_nor_collect(client, engine, world):
     token = verify(client, world['locker']).json()['pickupSessionToken']
-    assert cancel(client, token).status_code == 204
-    assert unlock(client, token).status_code == 401
+    assert cancel(client, world['locker'], token).status_code == 204
+    assert unlock(client, world['locker'], token).status_code == 401
     assert confirm(client, confirm_body(world, token)).status_code == 401
     assert load(engine, Parcel, world['parcel']).status == 'READY_FOR_PICKUP'
 
 
 def test_cancel_needs_the_session_token_and_an_open_session(client, world):
-    assert cancel(client, 'forged').status_code == 401
+    assert cancel(client, world['locker'], 'forged').status_code == 401
     token = verify(client, world['locker']).json()['pickupSessionToken']
     assert confirm(client, confirm_body(world, token)).status_code == 200
-    assert cancel(client, token).status_code == 401
+    assert cancel(client, world['locker'], token).status_code == 401
 
 
 def test_retry_needs_the_pin_again(client, engine, world, caplog):
     token = verify(client, world['locker']).json()['pickupSessionToken']
     # Someone at an abandoned door screen has the token but not the PIN.
-    no_pin = client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token})
+    no_pin = client.post('/api/terminal/pickup/unlock', json={'pickupSessionToken': token},
+                         headers=terminal_header(world['locker']))
     assert no_pin.status_code == 400
     with caplog.at_level(logging.INFO, logger='app.services.hardware'):
-        r = unlock(client, token, OTHER_CODE)
+        r = unlock(client, world['locker'], token, OTHER_CODE)
     assert r.status_code == 401 and r.json()['remainingAttempts'] == 4
     assert 'UNLOCK' not in caplog.text
     assert sessions(engine) == [('ACTIVE', 1)]
-    assert unlock(client, token).status_code == 200
+    assert unlock(client, world['locker'], token).status_code == 200
     assert load(engine, TerminalLockout, world['locker']).failed_attempts == 0
 
 
 def test_wrong_pins_at_retry_lock_the_terminal(client, world):
     token = verify(client, world['locker']).json()['pickupSessionToken']
     for _ in range(4):
-        assert unlock(client, token, OTHER_CODE).status_code == 401
-    assert unlock(client, token, OTHER_CODE).status_code == 423
+        assert unlock(client, world['locker'], token, OTHER_CODE).status_code == 401
+    assert unlock(client, world['locker'], token, OTHER_CODE).status_code == 423
     # Locked: even the right PIN is refused, at /unlock and at /verify.
-    assert unlock(client, token).status_code == 423
+    assert unlock(client, world['locker'], token).status_code == 423
     assert verify(client, world['locker']).status_code == 423

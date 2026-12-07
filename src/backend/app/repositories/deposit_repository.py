@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.schemas.deposit import AssignedCompartment, DepositCommitResult
 from app.services.deposit_service import (
     DepositConflict,
+    DepositForbidden,
     ParcelNotFound,
     PickupCodeCollision,
 )
@@ -116,7 +117,7 @@ class SQLAlchemyDepositRepository:
         )
         if parcel is None:
             raise ParcelNotFound("Parcel not found")
-        if self._value(parcel.status) != "ASSIGNED" or parcel.compartment_id is None:
+        if parcel.compartment_id is None:
             raise DepositConflict("Parcel is not awaiting deposit")
 
         compartment = self.session.get(self._compartment, parcel.compartment_id)
@@ -124,7 +125,9 @@ class SQLAlchemyDepositRepository:
             raise ParcelNotFound("Assigned compartment not found")
         locker_key = self._coerce_id(self._compartment, "locker_id", locker_id)
         if not self._same_id(compartment.locker_id, locker_key):
-            raise DepositConflict("Parcel is assigned to a different locker")
+            raise DepositForbidden("Parcel is assigned to a different locker")
+        if self._value(parcel.status) != "ASSIGNED":
+            raise DepositConflict("Parcel is not awaiting deposit")
         if self._value(compartment.status) != "RESERVED":
             raise DepositConflict("Assigned compartment is not reserved or is in maintenance")
         locker_key_for_model = self._coerce_id(
@@ -173,8 +176,12 @@ class SQLAlchemyDepositRepository:
         if compartment is None:
             raise ParcelNotFound("Assigned compartment not found")
         if not self._same_id(compartment.locker_id, locker_key):
-            raise DepositConflict("Terminal locker does not own this compartment")
+            raise DepositForbidden("Terminal locker does not own this compartment")
         if not self._same_id(parcel.compartment_id, compartment.compartment_id):
+            if parcel.compartment_id is not None:
+                assigned = self.session.get(self._compartment, parcel.compartment_id)
+                if assigned is not None and not self._same_id(assigned.locker_id, locker_key):
+                    raise DepositForbidden("Parcel is assigned to a different locker")
             raise DepositConflict("Parcel is assigned to a different compartment")
 
         locker_key_for_model = self._coerce_id(
