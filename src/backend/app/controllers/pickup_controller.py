@@ -1,5 +1,7 @@
 """Guest pickup at the locker terminal (UC4, Schemas-Endpoints §2.5)."""
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -33,7 +35,10 @@ from app.services.pickup_service import (
 router = APIRouter(
     prefix="/pickup",
     tags=["Guest pickup"],
-    responses={403: {"description": "Terminal cannot operate this station"}},
+    responses={
+        403: {"description": "Terminal cannot operate this station"},
+        422: {"description": "Missing or invalid X-Locker-Id header"},
+    },
 )
 
 NO_STORE = {"Cache-Control": "no-store"}
@@ -62,6 +67,12 @@ def _error(status: int, message: str, headers: dict | None = None, **extra) -> J
     )
 
 
+def _check_station(x_locker_id: UUID, terminal: Terminal) -> JSONResponse | None:
+    if x_locker_id != terminal.locker_id:
+        return _error(403, TERMINAL_STATION_FORBIDDEN)
+    return None
+
+
 @router.post(
     "/verify",
     response_model=PickupVerifyResponse,
@@ -78,8 +89,12 @@ def verify(
     payload: PickupVerifyRequest,
     response: Response,
     terminal: Terminal,
+    x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
     service: PickupService = Depends(get_pickup_service),
 ):
+    mismatch = _check_station(x_locker_id, terminal)
+    if mismatch is not None:
+        return mismatch
     if payload.lockerId != terminal.locker_id:
         return _error(403, TERMINAL_STATION_FORBIDDEN)
     try:
@@ -126,6 +141,7 @@ def retry_unlock(
     payload: PickupUnlockRequest,
     response: Response,
     terminal: Terminal,
+    x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
     service: PickupService = Depends(get_pickup_service),
 ):
     """Reopen the door for the current pickup session without starting a new one.
@@ -133,6 +149,9 @@ def retry_unlock(
     The PIN is required again, so a door screen left behind cannot be used to
     reopen the door; wrong PINs count towards the terminal lockout.
     """
+    mismatch = _check_station(x_locker_id, terminal)
+    if mismatch is not None:
+        return mismatch
     try:
         result = service.retry_unlock(terminal.locker_id, payload.pickupSessionToken, payload.pickupCode)
     except PickupStationMismatch:
@@ -170,9 +189,13 @@ def retry_unlock(
 def cancel(
     payload: PickupSessionRequest,
     terminal: Terminal,
+    x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
     service: PickupService = Depends(get_pickup_service),
 ):
     """End the current pickup session without collecting; the PIN works again."""
+    mismatch = _check_station(x_locker_id, terminal)
+    if mismatch is not None:
+        return mismatch
     try:
         service.cancel(terminal.locker_id, payload.pickupSessionToken)
     except PickupStationMismatch:
@@ -206,8 +229,12 @@ def confirm(
     payload: PickupConfirmRequest,
     response: Response,
     terminal: Terminal,
+    x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
     service: PickupService = Depends(get_pickup_service),
 ):
+    mismatch = _check_station(x_locker_id, terminal)
+    if mismatch is not None:
+        return mismatch
     try:
         result = service.confirm_collection(
             terminal.locker_id,
@@ -219,14 +246,12 @@ def confirm(
         )
     except PickupStationMismatch:
         return _error(403, TERMINAL_STATION_FORBIDDEN)
-    except PickupSessionRejected as exc:
-        raise HTTPException(
-            401, "Invalid or expired pickup session", headers=NO_STORE
-        ) from exc
-    except ParcelNotFound as exc:
-        raise HTTPException(404, "Parcel not found", headers=NO_STORE) from exc
+    except PickupSessionRejected:
+        return _error(401, "Invalid or expired pickup session")
+    except ParcelNotFound:
+        return _error(404, "Parcel not found")
     except CollectionConflict as exc:
-        raise HTTPException(409, str(exc), headers=NO_STORE) from exc
+        return _error(409, str(exc))
     response.headers.update(NO_STORE)
     return PickupConfirmResponse(
         parcelId=result.parcel_id,
