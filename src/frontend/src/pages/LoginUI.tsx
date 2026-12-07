@@ -2,11 +2,13 @@ import { useState, type SubmitEvent } from "react";
 import { Link as RouterLink, Navigate, useNavigate } from "react-router-dom";
 import {
   Box,
+  Button,
   Card,
   CardContent,
   Container,
   Divider,
   Link,
+  Popover,
   Stack,
   Typography,
   type SxProps,
@@ -16,6 +18,19 @@ import { LoginForm } from "../components/Auth/LoginForm";
 import { useAuth } from "../context/useAuth";
 import { ApiError } from "../types/domain";
 
+const DEMO_ACCOUNTS = [
+  {
+    roleLabel: "Courier",
+    email: "courier@example.test",
+    password: import.meta.env.VITE_DEMO_COURIER_PASSWORD || "",
+  },
+  {
+    roleLabel: "Admin",
+    email: "admin@example.test",
+    password: import.meta.env.VITE_DEMO_ADMIN_PASSWORD || "",
+  },
+];
+
 export function LoginUI() {
   const { user, isAuthenticated, login } = useAuth();
   const navigate = useNavigate();
@@ -24,6 +39,7 @@ export function LoginUI() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
 
   if (isAuthenticated && user) {
     return (
@@ -52,6 +68,15 @@ export function LoginUI() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleFillAccount = (demoEmail: string, demoPassword: string) => {
+    setEmail(demoEmail);
+    if (demoPassword) {
+      setPassword(demoPassword);
+    }
+    setError(null);
+    setAnchorEl(null);
   };
 
   return (
@@ -84,9 +109,21 @@ export function LoginUI() {
             <Divider sx={styles.divider} />
 
             <Box sx={styles.footerRow}>
+              <Link
+                component="button"
+                type="button"
+                underline="hover"
+                onClick={(e) => setAnchorEl(e.currentTarget)}
+                sx={styles.helperTrigger}
+              >
+                Forgot your password ?
+              </Link>
+
               <Typography variant="caption" sx={styles.footerText}>
-                Forgot your password ? -{" "}
+                {" "}
+                -{" "}
               </Typography>
+
               <Link
                 component={RouterLink}
                 to="/terminal"
@@ -96,6 +133,41 @@ export function LoginUI() {
                 Open Kiosk Terminal
               </Link>
             </Box>
+
+            <Popover
+              open={Boolean(anchorEl)}
+              anchorEl={anchorEl}
+              onClose={() => setAnchorEl(null)}
+              anchorOrigin={{ vertical: "top", horizontal: "center" }}
+              transformOrigin={{ vertical: "bottom", horizontal: "center" }}
+              slotProps={{ paper: { sx: styles.popoverPaper } }}
+            >
+              <Typography variant="caption" sx={styles.popoverTitle}>
+                Demo Test Accounts
+              </Typography>
+              <Stack spacing={1}>
+                {DEMO_ACCOUNTS.map((acc) => (
+                  <Box key={acc.email} sx={styles.accountRow}>
+                    <Box>
+                      <Typography variant="caption" sx={styles.accountRole}>
+                        {acc.roleLabel}
+                      </Typography>
+                      <Typography variant="caption" sx={styles.accountEmail}>
+                        {acc.email}
+                      </Typography>
+                    </Box>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => handleFillAccount(acc.email, acc.password)}
+                      sx={styles.fillButton}
+                    >
+                      Fill
+                    </Button>
+                  </Box>
+                ))}
+              </Stack>
+            </Popover>
           </CardContent>
         </Card>
       </Container>
@@ -158,9 +230,49 @@ const styles: Record<string, SxProps<Theme>> = {
   footerText: {
     color: "text.secondary",
   },
+  helperTrigger: {
+    fontSize: "0.75rem",
+    color: "text.secondary",
+    verticalAlign: "baseline",
+  },
   kioskLink: {
     fontSize: "0.8rem",
     fontWeight: 700,
     color: "primary.main",
+  },
+  popoverPaper: {
+    p: 1.75,
+    borderRadius: 2,
+    border: "1px solid #CBD5E1",
+    minWidth: 250,
+  },
+  popoverTitle: {
+    display: "block",
+    fontWeight: 800,
+    color: "primary.main",
+    mb: 1,
+  },
+  accountRow: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 1.5,
+  },
+  accountRole: {
+    display: "block",
+    fontWeight: 700,
+    lineHeight: 1.2,
+  },
+  accountEmail: {
+    color: "text.secondary",
+    fontSize: "0.72rem",
+  },
+  fillButton: {
+    minWidth: 48,
+    py: 0.25,
+    px: 1,
+    fontSize: "0.72rem",
+    fontWeight: 700,
+    textTransform: "none",
   },
 };

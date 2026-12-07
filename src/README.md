@@ -212,6 +212,8 @@ Copy the printed JWT token for step 3 of the frontend setup below.
    cat << 'EOF' > .env
    VITE_API_URL=http://localhost:8000/api
    VITE_TERMINAL_TOKEN=<paste_terminal_token_here>
+   VITE_DEMO_COURIER_PASSWORD=CourierDemoPass123!
+   VITE_DEMO_ADMIN_PASSWORD=AdminDemoPass123!
    EOF
    ```
 
@@ -315,7 +317,8 @@ Open `http://localhost:5173` in your browser:
 
 ### Flow 1: Register & Assign a Parcel
 
-1. Open [http://localhost:5173/login](http://localhost:5173/login) and sign in as **Courier** (`courier@example.test`).
+1. Open [http://localhost:5173/login](http://localhost:5173/login) and sign in as **Courier** 
+   - You can click on *"Forgot your password ?"* to fill-in the demo credentials.
 2. Inspect the seeded parcels in your queue—you already have one parcel in each status:
    - `SMALL`, `REGISTERED` at **Demo Kirchberg Station**, no compartment yet
    - `SMALL`, `ASSIGNED` to **Box #2** at **Demo Belval Station**
@@ -363,6 +366,7 @@ Flows 2 and 3 require the frontend credential integration described in the [term
 
 ### Flow 4: Administrator Monitoring & Maintenance
 
-1. Open [http://localhost:5173/login](http://localhost:5173/login) and sign in as **Administrator** (`admin@example.test`).
+1. Open [http://localhost:5173/login](http://localhost:5173/login) and sign in as **Administrator**.
+   - You can click on *"Forgot your password ?"* to fill-in the demo credentials.
 2. View real-time occupancy metrics (`AVAILABLE`, `RESERVED`, `OCCUPIED`, `MAINTENANCE`) across `Demo Belval Station` and `Demo Kirchberg Station`.
 3. Click an `AVAILABLE` compartment to toggle it to **`MAINTENANCE`** (preventing new courier assignments), and click it again to restore it to **`AVAILABLE`**. _(A `RESERVED` or `OCCUPIED` compartment can be set to `MAINTENANCE` with a warning, but it can only go back to `AVAILABLE` once its parcel is gone.)_
