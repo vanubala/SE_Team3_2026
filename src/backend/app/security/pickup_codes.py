@@ -23,11 +23,10 @@ from uuid import UUID, uuid4
 import jwt
 from pydantic import SecretStr
 
-from app.config import Settings
+from app.config import PICKUP_SESSION_AUDIENCE, Settings
 from app.schemas.deposit import IssuedPickupCode
 
 PICKUP_SESSION_TTL = timedelta(minutes=10)
-_SESSION_AUDIENCE = 'smart-locker-terminal-pickup'
 
 
 class PickupCodeHasher:
@@ -64,7 +63,7 @@ class PickupSessionTokens:
                 'cmp': str(session.compartment_id),
                 'lkr': str(session.locker_id),
                 'iss': self._issuer,
-                'aud': _SESSION_AUDIENCE,
+                'aud': PICKUP_SESSION_AUDIENCE,
                 'iat': now,
                 'exp': now + PICKUP_SESSION_TTL,
             },
@@ -79,7 +78,7 @@ class PickupSessionTokens:
                 self._secret,
                 algorithms=['HS256'],
                 issuer=self._issuer,
-                audience=_SESSION_AUDIENCE,
+                audience=PICKUP_SESSION_AUDIENCE,
                 options={'require': ['sid', 'sub', 'cmp', 'lkr', 'iss', 'aud', 'iat', 'exp']},
             )
             return PickupSessionClaims(UUID(claims['sid']), UUID(claims['sub']), UUID(claims['cmp']),

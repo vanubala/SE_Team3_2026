@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from secrets import token_urlsafe
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -25,6 +25,7 @@ from app.repositories.deposit_repository import SQLAlchemyDepositRepository
 from app.repositories.locker_repository import LockerRepository
 from app.security.passwords import hash_password
 from app.security.pickup_codes import PickupCodeHasher, PickupCodeIssuer, PickupSessionTokens
+from app.security.terminal_auth import TerminalTokenService, require_locker_terminal
 from app.security.tokens import TokenService
 from app.services.deposit_service import DepositService
 from app.services.hardware import ConsoleDoorGateway
@@ -46,6 +47,7 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
     app = FastAPI(title='Smart Parcel Locker MVP', lifespan=lifespan)
     app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     app.state.tokens = TokenService(settings)
+    app.state.terminal_tokens = TerminalTokenService(settings)
     app.state.parcel_id_namespace = settings.parcel_id_namespace or uuid4()
     app.state.dummy_hash = hash_password(token_urlsafe(32))
     app.state.pickup_codes = (
@@ -60,6 +62,7 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
         allow_origins=settings.cors_origins,
         allow_methods=['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
         allow_headers=['Authorization', 'Content-Type', 'X-Locker-Id'],
+        expose_headers=['WWW-Authenticate'],
         allow_credentials=False,
     )
     register_error_handlers(app)
@@ -97,12 +100,18 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
     app.include_router(registration_controller.router)
     app.include_router(assignment_controller.router)
     app.include_router(auth_router)
-    app.include_router(pickup_router)
     app.include_router(admin_locker_controller.router)
-    app.include_router(
+    terminal_router = APIRouter(
+        prefix='/api/terminal',
+        dependencies=[Depends(require_locker_terminal)],
+        responses={401: {'description': 'Missing or invalid terminal credential'}},
+    )
+    terminal_router.include_router(pickup_router)
+    terminal_router.include_router(
         DepositController(
             get_deposit_service,
             get_notification_service,
         ).router
     )
+    app.include_router(terminal_router)
     return app

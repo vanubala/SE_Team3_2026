@@ -14,7 +14,7 @@ from app.schemas.pickup import (
     PickupVerifyRequest,
     PickupVerifyResponse,
 )
-from app.security.pickup_codes import InvalidPickupSession
+from app.security.terminal_auth import TERMINAL_STATION_FORBIDDEN, Terminal
 from app.services.hardware import ConsoleDoorGateway
 from app.services.pickup_service import (
     CollectionConflict,
@@ -25,11 +25,16 @@ from app.services.pickup_service import (
     PickupInProgress,
     PickupService,
     PickupSessionRejected,
+    PickupStationMismatch,
     TerminalLocked,
     UnlockLimitReached,
 )
 
-router = APIRouter(prefix="/api/terminal/pickup", tags=["Guest pickup"])
+router = APIRouter(
+    prefix="/pickup",
+    tags=["Guest pickup"],
+    responses={403: {"description": "Terminal cannot operate this station"}},
+)
 
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -62,7 +67,7 @@ def _error(status: int, message: str, headers: dict | None = None, **extra) -> J
     response_model=PickupVerifyResponse,
     responses={
         400: {"description": "Invalid request"},
-        401: {"description": "Invalid or expired pickup code"},
+        401: {"description": "Invalid terminal credential or pickup code"},
         404: {"description": "Unknown locker"},
         409: {"description": "A pickup of this parcel is already in progress"},
         423: {"description": "Terminal locked"},
@@ -72,10 +77,13 @@ def _error(status: int, message: str, headers: dict | None = None, **extra) -> J
 def verify(
     payload: PickupVerifyRequest,
     response: Response,
+    terminal: Terminal,
     service: PickupService = Depends(get_pickup_service),
 ):
+    if payload.lockerId != terminal.locker_id:
+        return _error(403, TERMINAL_STATION_FORBIDDEN)
     try:
-        result = service.verify_and_unlock(payload.lockerId, payload.pickupCode)
+        result = service.verify_and_unlock(terminal.locker_id, payload.pickupCode)
     except LockerNotFound:
         return _error(404, "Locker not found")
     except TerminalLocked as exc:
@@ -108,7 +116,7 @@ def verify(
     response_model=PickupVerifyResponse,
     responses={
         400: {"description": "Invalid request"},
-        401: {"description": "Wrong PIN, or invalid, expired or finished pickup session"},
+        401: {"description": "Invalid terminal credential, PIN or pickup session"},
         409: {"description": "Unlock retry limit reached for this session"},
         423: {"description": "Terminal locked"},
         503: {"description": "Compartment could not be unlocked"},
@@ -117,6 +125,7 @@ def verify(
 def retry_unlock(
     payload: PickupUnlockRequest,
     response: Response,
+    terminal: Terminal,
     service: PickupService = Depends(get_pickup_service),
 ):
     """Reopen the door for the current pickup session without starting a new one.
@@ -125,7 +134,9 @@ def retry_unlock(
     reopen the door; wrong PINs count towards the terminal lockout.
     """
     try:
-        result = service.retry_unlock(payload.pickupSessionToken, payload.pickupCode)
+        result = service.retry_unlock(terminal.locker_id, payload.pickupSessionToken, payload.pickupCode)
+    except PickupStationMismatch:
+        return _error(403, TERMINAL_STATION_FORBIDDEN)
     except PickupSessionRejected:
         return _error(401, "Invalid or expired pickup session")
     except TerminalLocked as exc:
@@ -153,16 +164,19 @@ def retry_unlock(
     status_code=204,
     responses={
         400: {"description": "Invalid request"},
-        401: {"description": "Invalid or expired pickup session, or already completed"},
+        401: {"description": "Invalid terminal credential or pickup session"},
     },
 )
 def cancel(
     payload: PickupSessionRequest,
+    terminal: Terminal,
     service: PickupService = Depends(get_pickup_service),
 ):
     """End the current pickup session without collecting; the PIN works again."""
     try:
-        service.cancel(payload.pickupSessionToken)
+        service.cancel(terminal.locker_id, payload.pickupSessionToken)
+    except PickupStationMismatch:
+        return _error(403, TERMINAL_STATION_FORBIDDEN)
     except PickupSessionRejected:
         return _error(401, "Invalid or expired pickup session")
     return Response(status_code=204, headers=NO_STORE)
@@ -183,7 +197,7 @@ def _unlock_response(response: Response, result) -> PickupVerifyResponse:
     response_model=PickupConfirmResponse,
     responses={
         400: {"description": "Invalid request"},
-        401: {"description": "Invalid or expired pickup session"},
+        401: {"description": "Invalid terminal credential or pickup session"},
         404: {"description": "Unknown parcel"},
         409: {"description": "Collection not possible"},
     },
@@ -191,19 +205,21 @@ def _unlock_response(response: Response, result) -> PickupVerifyResponse:
 def confirm(
     payload: PickupConfirmRequest,
     response: Response,
+    terminal: Terminal,
     service: PickupService = Depends(get_pickup_service),
 ):
     try:
-        session = service.sessions.verify(payload.pickupSessionToken)
         result = service.confirm_collection(
-            session.locker_id,
+            terminal.locker_id,
             payload.parcelId,
             payload.compartmentId,
             payload.pickupSessionToken,
             payload.doorClosed,
             payload.parcelDetected,
         )
-    except (InvalidPickupSession, PickupSessionRejected) as exc:
+    except PickupStationMismatch:
+        return _error(403, TERMINAL_STATION_FORBIDDEN)
+    except PickupSessionRejected as exc:
         raise HTTPException(
             401, "Invalid or expired pickup session", headers=NO_STORE
         ) from exc

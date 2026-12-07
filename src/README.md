@@ -221,7 +221,7 @@ Open `http://localhost:5173` in your browser:
 - **`/login`** — Login Page (`COURIER` & `ADMIN`):
   - **Courier:** `courier@example.test` + your `DEMO_COURIER_PASSWORD`
   - **Admin:** `admin@example.test` + your `DEMO_ADMIN_PASSWORD`
-- **`/terminal`** — Public Kiosk Terminal (for Drop-Off & Pick-Up)
+- **`/terminal`** — Kiosk Terminal (for Drop-Off & Pick-Up). The screen is available to guests. Its API calls require a station-specific device credential.
 
 ---
 
@@ -247,8 +247,10 @@ Open `http://localhost:5173` in your browser:
 
 ### Flow 2: Kiosk Drop-Off & Notification Dispatch
 
+Flows 2 and 3 require the frontend credential integration described in the [terminal authentication contract](backend/docs/terminal-authentication.md). The browser on the backend-only branch cannot run these flows.
+
 1. Navigate to the kiosk interface at [http://localhost:5173/terminal](http://localhost:5173/terminal) or click **Open Terminal View** in the dashboard header.
-2. In the top-left station selector dropdown, select the exact locker station where the selected parcel is assigned (`Demo Belval Station` or `Demo Kirchberg Station`).
+2. Verify that the kiosk was provisioned for the station where the parcel is assigned (`Demo Belval Station` or `Demo Kirchberg Station`). The station list contains only the provisioned station.
 3. Click **Drop Off Parcel**.
 4. Paste the **Parcel ID** and click **Unlock Compartment**.
    - The kiosk displays the unlocked compartment number.
@@ -265,7 +267,7 @@ Open `http://localhost:5173` in your browser:
 
 ### Flow 3: Guest Kiosk Pickup
 
-1. On the kiosk screen [http://localhost:5173/terminal](http://localhost:5173/terminal), ensure the same locker station is selected in the top-left header dropdown.
+1. Open the kiosk screen [http://localhost:5173/terminal](http://localhost:5173/terminal) on the simulated kiosk provisioned for the parcel's station.
 2. Click **Pick Up Parcel**.
 3. Paste the **6-digit Pickup PIN** from the backend console and click **Open Compartment**.
 4. The kiosk unlocks the assigned compartment.

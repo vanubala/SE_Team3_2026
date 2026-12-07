@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 class DepositUnlockRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    locker_id: str = Field(alias="lockerId", min_length=1, max_length=100)
+    locker_id: UUID = Field(alias="lockerId")
     parcel_id: str = Field(alias="parcelId", min_length=1, max_length=100)
 
 

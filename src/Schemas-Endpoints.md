@@ -249,17 +249,23 @@ Atomically reserves a compartment (`RESERVED`) and updates the parcel to `ASSIGN
 
 ### 2.4 Physical Terminal Deposit — UC3 (`DepositController`)
 
+All routes in §§2.4–2.5 require `Authorization: Bearer <terminal-token>`. The
+token identifies a single station. A missing, invalid or expired device token
+returns `401` with `WWW-Authenticate: Bearer realm="locker-terminal"`. An
+authenticated request for another station returns `403`. See the
+[terminal credential and client contract](backend/docs/terminal-authentication.md).
+
 #### `GET /api/terminal/lockers`
-All locker stations for the terminal's station picker, same fields as `GET /api/lockers`.
-* **Access:** Public Kiosk Terminal
+The terminal's authenticated station as a one-element list, with the same fields as `GET /api/lockers`.
+* **Errors:** `404` if the credential's station no longer exists.
 
 #### `POST /api/terminal/deposit/unlock`
 Verifies an `ASSIGNED` parcel at the physical kiosk and commands the compartment door to unlock (`< 3s`, `NFR_03`).
-* **Access:** Kiosk Terminal (Parcel ID verification)
+* **Station check:** The UUID in `lockerId` and the assigned compartment must belong to the authenticated station.
 * **Request Body:**
 ```json
 {
-  "lockerId": "loc-belval-01",
+  "lockerId": "91e97faf-dc94-4a72-9972-b35f01b5cb4e",
   "parcelId": "p-7a8b9c0d"
 }
 ```
@@ -272,12 +278,11 @@ Verifies an `ASSIGNED` parcel at the physical kiosk and commands the compartment
   "doorCommand": "UNLOCK"
 }
 ```
-* **Errors:** `404 Not Found` (invalid `parcelId`), `409 Conflict` (parcel not `ASSIGNED` to this station)
+* **Errors:** `400` (invalid station UUID), `404` (unknown parcel or compartment), `409` (invalid assignment, compartment or station state), `503` (unavailable hardware or service).
 
 #### `POST /api/terminal/deposit/confirm`
 Called when the compartment door sensor detects closure; transitions parcel to `READY_FOR_PICKUP`, updates compartment to `OCCUPIED`, sets 7-day deadline, generates single-use PIN, and triggers async recipient notification.
-* **Access:** Kiosk Terminal
-* **Headers:** `X-Locker-Id: <lockerId>` (required)
+* **Station check:** The assigned parcel and compartment must belong to the authenticated station. The optional compatibility header `X-Locker-Id: <lockerId>` must match that station when present.
 * **Request Body:**
 ```json
 {
@@ -296,7 +301,7 @@ Called when the compartment door sensor detects closure; transitions parcel to `
   "notificationTriggered": true
 }
 ```
-* **Errors:** `400` (no `X-Locker-Id`), `404`, `409` (door open or no parcel detected), `503`
+* **Errors:** `400` (malformed body or station header), `404`, `409` (door open, no parcel detected, or incompatible state), `503`.
 
 ---
 
@@ -304,11 +309,11 @@ Called when the compartment door sensor detects closure; transitions parcel to `
 
 #### `POST /api/terminal/pickup/verify`
 Validates a guest recipient's 6-digit PIN / QR code at the physical terminal and unlocks the compartment (`NFR_02`, `NFR_03`).
-* **Access:** Public Kiosk Terminal (Guest-First MVP)
+* **Station check:** `lockerId` must match the authenticated kiosk before PIN lookup or failed-attempt counting. The guest recipient uses a PIN without a personal account.
 * **Request Body:**
 ```json
 {
-  "lockerId": "loc-belval-01",
+  "lockerId": "91e97faf-dc94-4a72-9972-b35f01b5cb4e",
   "pickupCode": "482910"
 }
 ```
@@ -334,7 +339,7 @@ Validates a guest recipient's 6-digit PIN / QR code at the physical terminal and
 
 #### `POST /api/terminal/pickup/unlock`
 Retries the unlock for the current pickup session when the door did not open. It does not start a new session. The PIN is required again: the token is held by the terminal, so without the PIN the next person at an abandoned door screen could reopen the door.
-* **Access:** Public Kiosk Terminal
+* **Station check:** The session and its compartment must belong to the authenticated station.
 * **Request Body:**
 ```json
 {
@@ -348,15 +353,14 @@ Retries the unlock for the current pickup session when the door did not open. It
 * **Errors:** `400` (malformed body or missing PIN), `401` (wrong PIN, with `remainingAttempts`; or a forged or expired token, or a session that is no longer active), `409` (retry limit reached), `423` (terminal locked), `503` (the door could not be unlocked).
 
 #### `POST /api/terminal/pickup/cancel`
-Ends the current pickup session without collecting, so the PIN can start a new pickup at once. Only the holder of the session token can cancel; knowing the PIN is not enough.
-* **Access:** Public Kiosk Terminal
+Ends the current pickup session without collecting, so the PIN can start a new pickup at once. The authenticated station must present its pickup session token.
 * **Request Body:** `{ "pickupSessionToken": "eyJhbGciOiJIUzI1NiIs..." }`
 * **Response:** `204 No Content`. Cancelling an already cancelled session also returns `204`.
 * **Errors:** `400` (malformed body), `401` (forged or expired token, or the session was completed or replaced).
 
 #### `POST /api/terminal/pickup/confirm`
 Finalizes collection once the recipient closes the compartment door; marks parcel `COLLECTED`, invalidates the pickup code, and frees the compartment (`AVAILABLE`).
-* **Access:** Public Kiosk Terminal
+* **Station check:** The supplied pickup session must belong to the authenticated station. Its parcel and compartment must match the confirmation body.
 * **Request Body:**
 ```json
 {

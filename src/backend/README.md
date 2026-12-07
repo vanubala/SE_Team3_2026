@@ -83,7 +83,7 @@ Integrated backend CI (29 November 2026):
 | Failed | 0 |
 | Combined statement and branch coverage | 79% |
 
-Five skipped cases correspond to PostgreSQL-only concurrency scenarios when parametrized for SQLite. Two concern terminal device authentication, which is deferred beyond the current MVP.
+Five skipped cases in that historical run correspond to PostgreSQL-only concurrency scenarios when parametrized for SQLite. Two concerned device authentication and have been enabled for Deliverable III.
 
 See the [GitHub Actions results](https://github.com/vanubala/SE_Team3_2026/actions/runs/46305363607).
 
@@ -93,4 +93,4 @@ Staff authentication uses Argon2id password hashing, signed JWTs with a default 
 
 The local MVP runs over HTTP for demonstration purposes. HTTPS/TLS configuration and verification are required before production deployment to fully satisfy NFR_01.
 
-Physical terminal device authentication is deferred beyond the current MVP. Guest pickup uses single-use PINs and short-lived pickup session tokens.
+Every terminal API request now requires a station-specific device JWT. Guest recipients still use a single-use PIN and a short-lived pickup session token and do not need a staff account. See the [terminal authentication contract](docs/terminal-authentication.md) for provisioning, the frontend dependency and production requirements.
