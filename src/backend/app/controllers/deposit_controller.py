@@ -25,6 +25,11 @@ from app.services.deposit_service import (
 from app.services.notification_service import NotificationService
 
 
+def _check_station(x_locker_id: UUID, terminal: Terminal) -> None:
+    if x_locker_id != terminal.locker_id:
+        raise HTTPException(status_code=403, detail=TERMINAL_STATION_FORBIDDEN)
+
+
 class DepositController:
     """Build the UC3 router using shared app dependencies supplied at integration."""
 
@@ -52,10 +57,16 @@ class DepositController:
         def request_unlock(
             payload: DepositUnlockRequest,
             terminal: Terminal,
+            x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
             deposit_service: DepositService = Depends(get_deposit_service),
         ) -> DepositUnlockResponse:
+            _check_station(x_locker_id, terminal)
+            if payload.locker_id != x_locker_id:
+                raise HTTPException(status_code=403, detail=TERMINAL_STATION_FORBIDDEN)
             try:
-                return deposit_service.request_unlock(payload, TerminalContext(locker_id=str(terminal.locker_id)))
+                return deposit_service.request_unlock(
+                    payload, TerminalContext(locker_id=str(terminal.locker_id))
+                )
             except ParcelNotFound as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except DepositConflict as exc:
@@ -75,14 +86,13 @@ class DepositController:
             payload: DepositConfirmationRequest,
             background_tasks: BackgroundTasks,
             terminal: Terminal,
-            x_locker_id: UUID | None = Header(default=None, alias="X-Locker-Id"),
+            x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
             deposit_service: DepositService = Depends(get_deposit_service),
             notification_service: NotificationService = Depends(
                 get_notification_service
             ),
         ) -> DepositConfirmationResponse:
-            if x_locker_id is not None and x_locker_id != terminal.locker_id:
-                raise HTTPException(status_code=403, detail=TERMINAL_STATION_FORBIDDEN)
+            _check_station(x_locker_id, terminal)
 
             try:
                 outcome = deposit_service.confirm_deposit(
