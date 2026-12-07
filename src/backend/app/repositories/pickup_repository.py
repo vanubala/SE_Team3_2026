@@ -27,15 +27,27 @@ class PickupRepository:
     def lock_terminal_state(self, locker_id: UUID) -> TerminalLockout:
         """Return the locker's lockout row, holding a row lock until commit.
 
-        The lock serialises PIN attempts at one terminal, so parallel guesses
-        cannot all slip in under the 5-attempt limit.
+        Initializes a default row if none exists yet so the first attempt on a
+        station always has a locked state row to inspect and update.
         """
-        insert = postgresql.insert if self.db.get_bind().dialect.name == 'postgresql' else sqlite.insert
-        self.db.execute(insert(TerminalLockout).values(locker_id=locker_id, failed_attempts=0)
-                        .on_conflict_do_nothing(index_elements=['locker_id']))
-        return self.db.scalars(select(TerminalLockout).where(TerminalLockout.locker_id == locker_id)
-                               .with_for_update()
-                               .execution_options(populate_existing=True)).one()
+        dialect_name = self.db.get_bind().dialect.name if self.db.get_bind() is not None else ""
+        insert = postgresql.insert if dialect_name == "postgresql" else sqlite.insert
+        self.db.execute(
+            insert(TerminalLockout)
+            .values(
+                locker_id=locker_id,
+                failed_attempts=0,
+                last_failed_at=None,
+                locked_until=None,
+            )
+            .on_conflict_do_nothing(index_elements=["locker_id"])
+        )
+        return self.db.scalars(
+            select(TerminalLockout)
+            .where(TerminalLockout.locker_id == locker_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one()
 
     def find_active_code(self, locker_id: UUID, code_hash: str, now: datetime
                          ) -> tuple[PickupCode, Parcel, Compartment] | None:
