@@ -21,8 +21,6 @@ interface DoorOpenStepProps {
   onConfirmClose: () => void;
   /** Pickup only: resend the unlock for the current session; needs the PIN again. */
   onRetryUnlock?: (pickupCode: string) => void;
-  /** Pickup only: end the session without collecting. */
-  onCancel?: () => void;
 }
 
 export function DoorOpenStep({
@@ -32,7 +30,6 @@ export function DoorOpenStep({
   loading,
   onConfirmClose,
   onRetryUnlock,
-  onCancel,
 }: DoorOpenStepProps) {
   const isPickup = mode === "PICKUP";
   const [askPin, setAskPin] = useState(false);
@@ -99,7 +96,7 @@ export function DoorOpenStep({
               onClick={() => setAskPin(true)}
               sx={styles.retryButton}
             >
-              Door didn't open? Try again
+              Door didn&apos;t open? Try again
             </Button>
           )}
 
@@ -140,20 +137,6 @@ export function DoorOpenStep({
                 Unlock again
               </Button>
             </Box>
-          )}
-
-          {onCancel && (
-            <Button
-              variant="outlined"
-              color="inherit"
-              size="small"
-              fullWidth
-              disabled={loading}
-              onClick={onCancel}
-              sx={styles.retryButton}
-            >
-              Cancel pickup
-            </Button>
           )}
         </Box>
       </Stack>
@@ -214,7 +197,7 @@ const styles: Record<string, SxProps<Theme>> = {
     fontWeight: 700,
     borderRadius: 2,
     textTransform: "none",
-    color: "primary",
+    color: "#FFFFFF",
   },
   retryButton: {
     mt: 1,

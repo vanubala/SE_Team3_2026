@@ -28,7 +28,6 @@ export function TerminalDoorPage() {
   const navigate = useNavigate();
   const { lockerId, setFeedback } = useOutletContext<TerminalOutletContext>();
   const [loading, setLoading] = useState(false);
-
   const [activity, setActivity] = useState(0);
 
   const state =
@@ -40,7 +39,7 @@ export function TerminalDoorPage() {
     async (message: string) => {
       if (pickupToken) {
         try {
-          await terminalApi.cancelPickup(pickupToken);
+          await terminalApi.cancelPickup(lockerId, pickupToken);
         } catch {
           // Unreachable server: the session still expires there on its own.
         }
@@ -49,7 +48,7 @@ export function TerminalDoorPage() {
       setFeedback({ severity: "warning", message });
       navigate("/terminal", { replace: true });
     },
-    [pickupToken, setFeedback, navigate]
+    [lockerId, pickupToken, setFeedback, navigate]
   );
 
   useEffect(() => {
@@ -93,7 +92,11 @@ export function TerminalDoorPage() {
     setLoading(true);
     setFeedback(null);
     try {
-      await terminalApi.retryPickupUnlock(state.pickupSessionToken, pickupCode);
+      await terminalApi.retryPickupUnlock(
+        lockerId,
+        state.pickupSessionToken,
+        pickupCode
+      );
       setFeedback({
         severity: "success",
         message: `Compartment #${state.compartmentNumber} unlocked again.`,
@@ -128,6 +131,7 @@ export function TerminalDoorPage() {
           );
         }
         await terminalApi.confirmPickup(
+          lockerId,
           state.parcelId,
           state.compartmentId,
           state.pickupSessionToken
@@ -175,16 +179,6 @@ export function TerminalDoorPage() {
       loading={loading}
       onConfirmClose={handleConfirmClose}
       onRetryUnlock={pickupToken ? handleRetryUnlock : undefined}
-      onCancel={
-        pickupToken
-          ? () => {
-              if (loading) return;
-              void cancelPickup(
-                "Pickup cancelled. Your code can be used again."
-              );
-            }
-          : undefined
-      }
     />
   );
 }
