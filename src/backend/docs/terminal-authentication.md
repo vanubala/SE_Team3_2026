@@ -36,6 +36,19 @@ The standard error envelope is unchanged. Check the credential challenge before 
 | `403` | The device authenticated for a different station. Stop the operation and report the station mismatch. |
 | `404`, `409`, `423`, `503` | Existing resource, business state, lockout and service error handling still applies. |
 
+### Resuming a pickup
+
+1. After a reload or a device credential error, keep the saved pickup session
+   and its station ID. Pause pickup actions and the inactivity cancellation
+   timer while the device reauthenticates.
+2. With a valid device credential, call `GET /api/terminal/lockers` to confirm
+   the station. Restore the door screen only for an unexpired session saved
+   for that station. A different station cannot resume or cancel that session.
+3. Use the existing `pickupSessionToken` for pickup actions. If the door needs
+   to be opened again, send it and the PIN to `POST /api/terminal/pickup/unlock`.
+   If the authenticated station receives a pickup-session rejection, clear the
+   saved session and return to PIN entry.
+
 ### Provisioning the local demonstration
 
 Run the operator commands from `src/backend` with the backend's development
@@ -74,9 +87,9 @@ with the [disposable PostgreSQL setup](../README.md#run-tests).
 
 The current frontend sends no device token, so it will receive `401` for terminal
 operations against this backend. Pair this branch with the frontend change on
-an integration branch and test both stations, deposit and pickup including a
-retry, and missing or expired device credentials before merging the combined
-change. Keep the authenticated contract in place throughout.
+an integration branch. Test deposit and pickup at both stations, including an
+unlock retry, missing or expired device credentials, and resuming a pickup
+after a reload before merging the combined change.
 
 The local demo simulates hardware. A deployment needs HTTPS/TLS, secure device
 provisioning and credential storage, renewal, revocation and rotation, and

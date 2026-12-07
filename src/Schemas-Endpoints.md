@@ -327,7 +327,7 @@ Validates a guest recipient's 6-digit PIN / QR code at the physical terminal and
   "pickupSessionToken": "eyJhbGciOiJIUzI1NiIs..."
 }
 ```
-* A correct PIN opens a **pickup session** (`PickupSessions`, §1.7) and the response carries `pickupSessionToken`, a signed token valid for 10 minutes that names that session. It must be sent to `/unlock` (retry), `/cancel` and `/confirm`. The terminal keeps it in `localStorage`, so a reload or restart resumes the pickup instead of leaving the PIN blocked.
+* A correct PIN opens a **pickup session** (`PickupSessions`, §1.7) and the response carries `pickupSessionToken`, a signed token valid for 10 minutes that names that session. Send it in the body of `/unlock` (retry), `/cancel` and `/confirm`. The kiosk can save the pickup session and its station ID in `localStorage`. After a reload, authenticate the device and confirm its station with `GET /api/terminal/lockers` before restoring an unexpired session for that station. See the [pickup recovery contract](backend/docs/terminal-authentication.md#resuming-a-pickup).
 * A parcel has at most one `ACTIVE` session. The PIN stays valid until collection, but while a session is active the PIN cannot open the door again: retrying the unlock goes through `/unlock` with the token and the PIN, and entering the PIN alone returns `409`. If the door command fails, or the terminal calls `/cancel` (Cancel button, or 3 minutes without activity on the door screen), the session is cancelled and the PIN works again. A session nobody ends expires after 10 minutes, and then the PIN opens a new one.
 * **Errors** (standard envelope plus the extra field shown):
   * `400 Bad Request` — `pickupCode` is not exactly 6 digits, or `lockerId` is not a UUID (not counted as a failed attempt).

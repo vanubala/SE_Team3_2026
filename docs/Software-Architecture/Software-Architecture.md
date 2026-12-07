@@ -103,8 +103,8 @@ The diagram shows how the user interfaces connect to the FastAPI backend, how se
 
 PlantUML source code: [Component-diagram.puml](Component-diagram.puml)
 
-- **Presentation:** Login, courier and admin interfaces use the shared HTTP/JWT client. The locker terminal calls the REST API directly, without login.
-- **Authentication:** The authentication service uses `UserRepository` to access user data. JWT/RBAC middleware protects restricted routes.
+- **Presentation:** Login, courier and admin interfaces use the shared HTTP/JWT client. For pickup, the guest enters only their PIN. The kiosk must send a station-specific device JWT to `/api/terminal`, as specified in the [terminal authentication contract](../../src/backend/docs/terminal-authentication.md).
+- **Authentication:** The authentication service uses `UserRepository` to access user data. JWT/RBAC middleware protects staff routes. The separate terminal router validates the device JWT and passes the verified station identity to deposit and pickup operations.
 - **Data access:** Services use repositories to access PostgreSQL. `DepositRepository` is an interface; the other data access components are repositories.
 - **Locker access:** Both deposit and guest pickup use `CompartmentDoorGateway` to request an unlock. The demo adapter simulates the door. Production locker hardware remains an integration point.
 - **Notifications:** `NotificationService` handles pickup-code notifications through the `PickupNotificationGateway` interface and the configured SMS or email provider.
