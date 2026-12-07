@@ -20,7 +20,11 @@ Before running the project locally, make sure you have the following installed:
 
 ---
 
-## 1. Database Setup
+## FIRST-TIME SETUP & RUN
+
+> **Already set up ?** Jump directly to [Subsequent Runs](#subsequent-runs).
+
+### 1. Database Setup
 
 From the root of the repository:
 
@@ -59,7 +63,7 @@ From the root of the repository:
 
 ---
 
-## 2. Backend Setup & Run (`src/backend`)
+### 2. Backend Setup & Run (`src/backend`)
 
 1. **Navigate to the backend directory:**
 
@@ -138,28 +142,35 @@ From the root of the repository:
    python -m app.db.seed --demo
    ```
 
-   _(Optional : to reset your local database back to a clean demo state at any time:)_
-
-   - **macOS (Bash):**
-     ```bash
-     psql "$(grep '^DATABASE_URL=' .env | cut -d '=' -f2- | sed 's/+psycopg//')" -c "TRUNCATE TABLE pickup_codes, parcels, compartments, lockers, users CASCADE;"
-     PYTHONPATH=. python3 -m app.db.seed --demo
-     ```
-   - **Windows (PowerShell):**
-     ```powershell
-     psql -U postgres -d smart_locker -c "TRUNCATE TABLE pickup_codes, parcels, compartments, lockers, users CASCADE;"
-     $env:PYTHONPATH="."
-     python -m app.db.seed --demo
-     ```
-
    Seeding creates:
 
    - **Courier account:** `courier@example.test`
    - **Admin account:** `admin@example.test`
-   - **Stations:** Demo Belval Station & Demo Kirchberg Station (with 12 compartments each)
-   - **4 Sample parcels:** One in each lifecycle status (`REGISTERED`, `ASSIGNED`, `READY_FOR_PICKUP`, `COLLECTED`)
+   - **Stations (with 12 compartments each) :** : 
+      * Demo Belval Station (a3f29f83-9012-52e1-91bf-d7ee39675c03)
+      * Demo Kirchberg Station (cb082482-832d-5cf7-93cd-b67d41673665)
+   - **4 Sample parcels:** One in each lifecycle status (`REGISTERED`, `ASSIGNED`, `READY_FOR_PICKUP` (with demo PIN `123456` on Demo Kirchberg Station) and `COLLECTED`)
 
-6. **Start the FastAPI server (port `8000`):**
+6. **Issue a terminal token for a locker station**
+
+Terminal endpoints require a signed device token bound to a single station (locker_id). Issue one for your test station with its ID (see above):
+
+**macOS (Bash):**
+
+   ```bash
+   PYTHONPATH=. python3 -m app.security.terminal_auth <lockerID>
+   ```
+
+   **Windows (PowerShell):**
+
+   ```powershell
+   $env:PYTHONPATH="."
+   python -m app.security.terminal_auth <lockerID>
+   ```
+
+Copy the printed JWT token for step 3 of the frontend setup below.
+
+7. **Start the FastAPI server (port `8000`):**
 
    **macOS (Bash):**
 
@@ -179,7 +190,7 @@ From the root of the repository:
 
 ---
 
-## 3. Frontend Setup & Run (`src/frontend`)
+### 3. Frontend Setup & Run (`src/frontend`)
 
 1. **Open a second terminal and navigate to the frontend directory:**
 
@@ -198,14 +209,22 @@ From the root of the repository:
    **macOS (Bash):**
 
    ```bash
-   echo "VITE_API_URL=http://localhost:8000/api" > .env
+   cat << 'EOF' > .env
+   VITE_API_URL=http://localhost:8000/api
+   VITE_TERMINAL_TOKEN=<paste_terminal_token_here>
+   EOF
    ```
 
    **Windows (PowerShell):**
 
    ```powershell
-   Set-Content -Path .env -Value "VITE_API_URL=http://localhost:8000/api"
+   @"
+   VITE_API_URL=http://localhost:8000/api
+   VITE_TERMINAL_TOKEN=<paste_terminal_token_here>
+   "@ | Set-Content -Path .env
    ```
+
+_(Note : Because each terminal token is bound to one station, if you want to test a different station on `/terminal`, generate a token for that station's UUID and update `VITE_TERMINAL_TOKEN`.)_
 
 4. **Start the Vite development server (port `5173`):**
    ```bash
@@ -214,18 +233,85 @@ From the root of the repository:
 
 ---
 
-## 4. Available Routes
+## SUBSEQUENT RUNS
+
+Once PostgreSQL, `smart_locker`, `.env` files, and migrations are already set up, starting the app on later runs only takes a few commands:
+
+1. **Ensure PostgreSQL is still running (if stopped)**
+
+   **macOS (Bash — Homebrew):**
+
+   ```bash
+   brew services start postgresql@15
+   ```
+
+   **Windows (PowerShell — winget, run PowerShell as Administrator to start the service):**
+
+   ```powershell
+   Start-Service postgresql-x64-15
+   ```
+
+2. **Start the backend server (src/backend)**
+
+   **macOS (Bash):**
+
+   ```bash
+   cd src/backend
+   source .venv/bin/activate
+   PYTHONPATH=. python3 -m uvicorn app.main:create_app --factory --reload --port 8000
+   ```
+
+   **Windows (PowerShell):**
+
+   ```powershell
+   cd src/backend
+   .\.venv\Scripts\Activate.ps1
+   $env:PYTHONPATH="."
+   python -m uvicorn app.main:create_app --factory --reload --port 8000
+   ```
+
+3. **Start the frontend server (src/frontend)**
+
+   ```bash
+   cd src/frontend
+   npm run dev
+   ```
+
+4. **Optional maintenance commands**
+- Run any new migrations (inside src/backend) : 
+
+   ```bash
+   alembic upgrade head
+   ```
+
+- Reset demo data : 
+
+   - **macOS (Bash):**
+     ```bash
+     psql "$(grep '^DATABASE_URL=' .env | cut -d '=' -f2- | sed 's/+psycopg//')" -c "TRUNCATE TABLE pickup_codes, parcels, compartments, lockers, users CASCADE;"
+     PYTHONPATH=. python3 -m app.db.seed --demo
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     psql -U postgres -d smart_locker -c "TRUNCATE TABLE pickup_codes, parcels, compartments, lockers, users CASCADE;"
+     $env:PYTHONPATH="."
+     python -m app.db.seed --demo
+     ```
+   
+---
+
+## AVAILABLE ROUTES
 
 Open `http://localhost:5173` in your browser:
 
 - **`/login`** — Login Page (`COURIER` & `ADMIN`):
   - **Courier:** `courier@example.test` + your `DEMO_COURIER_PASSWORD`
   - **Admin:** `admin@example.test` + your `DEMO_ADMIN_PASSWORD`
-- **`/terminal`** — Kiosk Terminal (for Drop-Off & Pick-Up). The screen is available to guests. Its API calls require a station-specific device credential.
+- **`/terminal`** — Kiosk Terminal (for Drop-Off & Pick-Up). The screen is available to guest recipients.
 
 ---
 
-## 5. Testing Flows
+## TESTING FLOWS
 
 ### Flow 1: Register & Assign a Parcel
 
