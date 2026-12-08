@@ -37,7 +37,7 @@ router = APIRouter(
     tags=["Guest pickup"],
     responses={
         403: {"description": "Terminal cannot operate this station"},
-        422: {"description": "Missing or invalid X-Locker-Id header"},
+        400: {"description": "Malformed request or X-Locker-Id header"},
     },
 )
 
@@ -67,8 +67,8 @@ def _error(status: int, message: str, headers: dict | None = None, **extra) -> J
     )
 
 
-def _check_station(x_locker_id: UUID, terminal: Terminal) -> JSONResponse | None:
-    if x_locker_id != terminal.locker_id:
+def _check_station(x_locker_id: UUID | None, terminal: Terminal) -> JSONResponse | None:
+    if x_locker_id is not None and x_locker_id != terminal.locker_id:
         return _error(403, TERMINAL_STATION_FORBIDDEN)
     return None
 
@@ -89,7 +89,7 @@ def verify(
     payload: PickupVerifyRequest,
     response: Response,
     terminal: Terminal,
-    x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
+    x_locker_id: UUID | None = Header(default=None, alias="X-Locker-Id"),
     service: PickupService = Depends(get_pickup_service),
 ):
     mismatch = _check_station(x_locker_id, terminal)
@@ -141,7 +141,7 @@ def retry_unlock(
     payload: PickupUnlockRequest,
     response: Response,
     terminal: Terminal,
-    x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
+    x_locker_id: UUID | None = Header(default=None, alias="X-Locker-Id"),
     service: PickupService = Depends(get_pickup_service),
 ):
     """Reopen the door for the current pickup session without starting a new one.
@@ -189,7 +189,7 @@ def retry_unlock(
 def cancel(
     payload: PickupSessionRequest,
     terminal: Terminal,
-    x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
+    x_locker_id: UUID | None = Header(default=None, alias="X-Locker-Id"),
     service: PickupService = Depends(get_pickup_service),
 ):
     """End the current pickup session without collecting; the PIN works again."""
@@ -229,7 +229,7 @@ def confirm(
     payload: PickupConfirmRequest,
     response: Response,
     terminal: Terminal,
-    x_locker_id: UUID = Header(..., alias="X-Locker-Id"),
+    x_locker_id: UUID | None = Header(default=None, alias="X-Locker-Id"),
     service: PickupService = Depends(get_pickup_service),
 ):
     mismatch = _check_station(x_locker_id, terminal)

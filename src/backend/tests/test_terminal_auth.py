@@ -141,7 +141,10 @@ def test_staff_device_and_pickup_session_credentials_are_distinct(client, settin
         assert response.status_code == 401 and response.headers["WWW-Authenticate"] == "Bearer"
 
 
-def test_only_the_station_holding_the_parcel_can_deposit(client, settings, engine, monkeypatch):
+@pytest.mark.parametrize("send_station_header", [False, True], ids=["header-omitted", "header-matches"])
+def test_only_the_station_holding_the_parcel_can_deposit(
+    client, settings, engine, monkeypatch, send_station_header
+):
     door, notification = Mock(), AsyncMock()
     monkeypatch.setattr(ConsoleDoorGateway, "unlock_compartment", door)
     monkeypatch.setattr(NotificationService, "handle_parcel_deposited", notification)
@@ -169,6 +172,9 @@ def test_only_the_station_holding_the_parcel_can_deposit(client, settings, engin
     tokens = TerminalTokenService(settings)
     headers_a = bearer(tokens.issue(station_a))
     headers_b = bearer(tokens.issue(station_b))
+    if send_station_header:
+        headers_b["X-Locker-Id"] = str(station_b).upper()
+    mismatched_header = headers_b | {"X-Locker-Id": str(station_a)}
     unlock = PREFIX + "/deposit/unlock"
     confirm = PREFIX + "/deposit/confirm"
     unlock_body = {"lockerId": str(station_b), "parcelId": str(parcel)}
@@ -179,8 +185,11 @@ def test_only_the_station_holding_the_parcel_can_deposit(client, settings, engin
     assert client.post(confirm, json=confirm_body, headers={"X-Locker-Id": str(station_b)}).status_code == 401
     assert client.post(unlock, json=unlock_body, headers=headers_a).status_code == 403
     assert client.post(unlock, json=unlock_body | {"lockerId": str(station_a)}, headers=headers_a).status_code == 403
+    assert client.post(unlock, json=unlock_body | {"lockerId": str(station_a)}, headers=headers_b).status_code == 403
+    assert client.post(unlock, json=unlock_body, headers=mismatched_header).status_code == 403
     assert client.post(confirm, json=confirm_body, headers=headers_a | {"X-Locker-Id": str(station_b)}).status_code == 403
     assert client.post(confirm, json=confirm_body, headers=headers_a).status_code == 403
+    assert client.post(confirm, json=confirm_body, headers=mismatched_header).status_code == 403
     assert client.post(confirm, json=confirm_body | {"compartmentId": str(compartment_a)},
                        headers=headers_a).status_code == 403
     door.assert_not_called()

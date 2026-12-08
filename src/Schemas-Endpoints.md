@@ -255,6 +255,11 @@ returns `401` with `WWW-Authenticate: Bearer realm="locker-terminal"`. An
 authenticated request for another station returns `403`. See the
 [terminal credential and client contract](backend/docs/terminal-authentication.md).
 
+All deposit and pickup POST routes accept the optional `X-Locker-Id` header.
+If supplied, it must be a valid UUID (`400` otherwise) and match the station
+in the verified device JWT (`403` on a mismatch). The JWT determines the
+station whether or not the header is supplied.
+
 #### `GET /api/terminal/lockers`
 The terminal's authenticated station as a one-element list, with the same fields as `GET /api/lockers`.
 * **Errors:** `404` if the credential's station no longer exists.
@@ -282,7 +287,7 @@ Verifies an `ASSIGNED` parcel at the physical kiosk and commands the compartment
 
 #### `POST /api/terminal/deposit/confirm`
 Called when the compartment door sensor detects closure; transitions parcel to `READY_FOR_PICKUP`, updates compartment to `OCCUPIED`, sets 7-day deadline, generates single-use PIN, and triggers async recipient notification.
-* **Station check:** The assigned parcel and compartment must belong to the authenticated station. The optional compatibility header `X-Locker-Id: <lockerId>` must match that station when present.
+* **Station check:** The assigned parcel and compartment must belong to the authenticated station.
 * **Request Body:**
 ```json
 {
