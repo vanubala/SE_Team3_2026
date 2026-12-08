@@ -31,18 +31,20 @@ export const pickupSessionStore = {
 
   /** The saved session for this station, if it has not expired. */
   load(lockerId: string): SavedPickupSession | null {
+    if (!lockerId) return null;
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     try {
       const saved = JSON.parse(raw) as SavedPickupSession;
-      if (saved.lockerId === lockerId && saved.expiresAt > Date.now()) {
-        return saved;
+      if (saved.expiresAt <= Date.now()) {
+        localStorage.removeItem(KEY);
+        return null;
       }
+      return saved.lockerId === lockerId ? saved : null;
     } catch {
-      // Corrupt entry: fall through and drop it.
+      localStorage.removeItem(KEY);
+      return null;
     }
-    localStorage.removeItem(KEY);
-    return null;
   },
 
   clear(): void {
