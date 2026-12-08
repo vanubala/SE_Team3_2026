@@ -5,6 +5,10 @@ The terminal sends `Authorization: Bearer <terminal-token>`. The signed token
 identifies one locker UUID. The backend derives the station from that token,
 then checks that the requested operation belongs to it.
 
+Deposit and pickup requests accept an optional `X-Locker-Id` header. Clients
+that send it must use a valid UUID matching the authenticated station.
+A malformed UUID returns `400`. A different station returns `403`.
+
 - **Staff JWT:** identifies a courier or administrator and carries a role for staff routes.
 - **Terminal JWT:** identifies one locker station and has its own token type and audience.
 - **Pickup session token:** identifies a guest's active pickup. It stays in the
@@ -18,7 +22,7 @@ session, compartment and sensor checks in force.
 | --- | --- |
 | `GET /api/terminal/lockers` | Returns a list with the credential's one station, using the existing fields. A valid token for a missing station gets `404`. Display the returned station as read-only. |
 | `POST /api/terminal/deposit/unlock` | Send the returned station UUID in `lockerId` and the assigned parcel ID. Both the request and its assigned compartment must belong to this station. |
-| `POST /api/terminal/deposit/confirm` | Send the existing parcel, compartment and sensor fields. The backend derives the station from the credential and checks the actual assignment. The legacy `X-Locker-Id` header is optional and must match if supplied. |
+| `POST /api/terminal/deposit/confirm` | Send the existing parcel, compartment and sensor fields. The backend derives the station from the credential and checks the actual assignment. |
 | `POST /api/terminal/pickup/verify` | Send the returned station UUID and the PIN. A station mismatch is refused before looking up the PIN or updating lockout. |
 | `POST /api/terminal/pickup/unlock` | Send `pickupSessionToken` and the PIN again. The session and its compartment must belong to the authenticated station. |
 | `POST /api/terminal/pickup/cancel` | Send `pickupSessionToken`. Only its station can cancel it. A repeated successful cancellation still returns `204`. |
@@ -85,11 +89,11 @@ with the [disposable PostgreSQL setup](../README.md#run-tests).
 
 ### Integration and deployment
 
-The current frontend sends no device token, so it will receive `401` for terminal
-operations against this backend. Pair this branch with the frontend change on
-an integration branch. Test deposit and pickup at both stations, including an
-unlock retry, missing or expired device credentials, and resuming a pickup
-after a reload before merging the combined change.
+The kiosk frontend sends the configured device token and can continue sending
+`X-Locker-Id` when it has a station ID. Requests without a valid device token
+receive `401`. Test deposit and pickup at both stations, including an unlock
+retry, missing or expired device credentials, and resuming a pickup after a
+reload.
 
 The local demo simulates hardware. A deployment needs HTTPS/TLS, secure device
 provisioning and credential storage, renewal, revocation and rotation, and

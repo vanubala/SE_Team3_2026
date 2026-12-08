@@ -113,6 +113,28 @@ def test_full_pickup_flow(client, engine, world):
     assert verify(client, world['locker']).status_code == 401
 
 
+@pytest.mark.parametrize('send_station_header', [False, True], ids=['header-omitted', 'header-matches'])
+def test_pickup_accepts_optional_locker_header(client, world, send_station_header):
+    headers = terminal_header(world['locker'])
+    if send_station_header:
+        headers['X-Locker-Id'] = str(world['locker']).upper()
+    mismatched_header = headers | {'X-Locker-Id': str(world['other_locker'])}
+
+    def post(action, payload, expected_status):
+        path = f'/api/terminal/pickup/{action}'
+        assert client.post(path, json=payload, headers=mismatched_header).status_code == 403
+        response = client.post(path, json=payload, headers=headers)
+        assert response.status_code == expected_status
+        return response
+
+    request = {'lockerId': str(world['locker']), 'pickupCode': CODE}
+    token = post('verify', request, 200).json()['pickupSessionToken']
+    post('unlock', {'pickupSessionToken': token, 'pickupCode': CODE}, 200)
+    post('cancel', {'pickupSessionToken': token}, 204)
+    token = post('verify', request, 200).json()['pickupSessionToken']
+    post('confirm', confirm_body(world, token), 200)
+
+
 def test_only_a_valid_code_unlocks_the_compartment(client, world, caplog):
     with caplog.at_level(logging.INFO, logger='app.services.hardware'):
         assert verify(client, world['locker'], code='000000').status_code == 401
